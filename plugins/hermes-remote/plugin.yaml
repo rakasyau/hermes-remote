@@ -1,0 +1,22 @@
+name: hermes-remote
+version: 1.0.0
+description: "Pair your phone with Hermes Desktop in one step: QR / pairing code, live bridge status, and multi-network failover."
+author: rakasyau
+manifest_version: 2
+api_version: 1
+license: MIT
+homepage: https://github.com/rakasyau/hermes-remote
+tags: [remote, mobile, pairing, bridge]
+provides_tools:
+  - remote_pair_status
+  - remote_pair_info
+  - remote_pair_start
+  - remote_pair_stop
+  - remote_pair_unpair
+python_dependencies: []
+config_schema:
+  project:
+    type: str
+    default: ""
+    label: "Hermes Remote apps/mobile path"
+    description: "Path to the apps/mobile directory where the host bridge runs. Leave blank to auto-detect via .project-path, HERMES_REMOTE_PROJECT, or repository layout."

@@ -1,0 +1,83 @@
+export type GatewayKind = 'remote' | 'local';
+export type AuthMode = 'bearer' | 'session' | 'none';
+export type NetworkVia = 'lan' | 'tailscale' | 'public' | 'local';
+
+export type HostStatus = {
+  state: 'checking' | 'online' | 'hermes_stopped' | 'offline';
+  activeUrl?: string;
+  via?: NetworkVia;
+  latencyMs?: number;
+  checkedAt?: number;
+  detail?: string;
+};
+
+export type GatewayConfig = {
+  id: string;
+  name: string;
+  kind: GatewayKind;
+  /** Primary http(s) origin for remote, ws(s) attach URL for local debug */
+  baseUrl: string;
+  /** Additional reachable origins (LAN Wi-Fi, Tailscale, Public Tunnel) tried automatically */
+  urls?: string[];
+  /** Stable host identifier from ~/.hermes/remote-bridge.json */
+  hostId?: string;
+  authMode: AuthMode;
+  /** short-lived, single-use ticket from `hermes gateway attach --json` (local only) */
+  ticket?: string;
+  /** profile name, optional; the gateway resolves the active profile by default */
+  profile?: string;
+};
+
+export type SessionRow = {
+  session_id: string;
+  id?: string;
+  title?: string;
+  source?: string;
+  preview?: string;
+  started_at?: number;
+  last_active_at?: number;
+  message_count?: number;
+  model?: string;
+  running?: boolean;
+  scope?: 'live' | 'stored';
+};
+
+export type ToolMeta = {
+  name: string;
+  context?: string;
+  detail?: string;
+  summary?: string;
+  args?: Record<string, unknown>;
+  status?: 'running' | 'ok' | 'error';
+  durationS?: number;
+};
+
+export type ChatMessage = {
+  key: string;
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  text: string;
+  streaming?: boolean;
+  tool?: ToolMeta;
+};
+
+/**
+ * Something the gateway is waiting on the user for.
+ * - `approval` / `clarify` events (canonical sessions) are answered with
+ *   `approval.respond` / `clarify.respond` and need `executionGeneration`.
+ * - server request frames (`frameId`) are answered on the same JSON-RPC id.
+ */
+export type PendingPrompt = {
+  key: string;
+  kind: 'approval' | 'clarify' | 'sudo' | 'secret';
+  sessionId: string;
+  promptId?: string;
+  executionGeneration?: number;
+  frameId?: number | string;
+  description: string;
+  choices: string[];
+  /** clarify server request: the question ids to answer */
+  questionIds?: string[];
+};
+
+/** @deprecated kept for older imports */
+export type PendingApproval = PendingPrompt;

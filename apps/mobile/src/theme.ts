@@ -1,0 +1,22 @@
+export const theme = {
+  // Neutral desktop workspace palette, matched to the Hermes Desktop shell.
+  bg: '#0D1015',
+  panel: '#11151B',
+  surface: '#151A21',
+  surfaceAlt: '#1B212A',
+  surfaceHover: '#202732',
+  border: '#262D38',
+  borderStrong: '#39424F',
+  text: '#E7EAF0',
+  muted: '#98A2B3',
+  dim: '#6B7484',
+  accent: '#4C8DFF',
+  accentDim: '#2F6BD8',
+  accentSoft: '#16243B',
+  ok: '#3FB950',
+  warn: '#D29922',
+  danger: '#F85149',
+  radius: 12,
+  radiusSmall: 8,
+  mono: 'monospace',
+} as const;

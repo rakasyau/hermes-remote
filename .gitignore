@@ -1,0 +1,55 @@
+# Dependencies
+**/node_modules/
+
+# Expo & web build outputs
+**/.expo/
+**/dist/
+**/dist-web/
+**/web-build/
+apps/mobile/expo-env.d.ts
+
+# Generated native folders & CMake staging
+apps/mobile/ios/
+apps/mobile/android/
+.c/
+
+# Compiled binaries & test APKs
+hasil-uji/
+*.apk
+*.aab
+*.ipa
+
+# Python caches & virtualenvs
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local machine plugin link
+plugins/hermes-remote/.project-path
+
+# Environment files & host bridge runtime secrets/state
+.env
+.env.*
+!.env.example
+remote-bridge*.json
+remote-bridge*.log
+remote-bridge*.pid
+remote-bridge.stop
+
+# Keystores, certificates, & private keys
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Editor, IDE, OS & TypeScript noise
+.claude/
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo

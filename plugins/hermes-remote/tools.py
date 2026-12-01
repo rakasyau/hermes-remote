@@ -1,0 +1,387 @@
+'''Stateless handlers shared by the agent tools and the Desktop backend.
+
+No relative imports here: selftest.py imports this module directly.
+Every handler returns a JSON string and never raises.
+'''
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import urllib.request
+
+BRIDGE_PORT = 8765
+ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+
+def _resolve_default_project():
+    from_env = (os.environ.get('HERMES_REMOTE_PROJECT') or '').strip()
+    if from_env:
+        return os.path.abspath(os.path.expanduser(from_env))
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    marker = os.path.join(here, '.project-path')
+    if os.path.isfile(marker):
+        try:
+            with open(marker, encoding='utf-8') as fh:
+                saved = fh.read().strip()
+            if saved:
+                return os.path.abspath(os.path.expanduser(saved))
+        except Exception:
+            pass
+
+    repo_mobile = os.path.abspath(os.path.join(here, '..', '..', 'apps', 'mobile'))
+    if os.path.isdir(repo_mobile):
+        return repo_mobile
+
+    return os.path.join(os.path.expanduser('~'), 'hermes-remote', 'apps', 'mobile')
+
+
+PROJECT = _resolve_default_project()
+
+
+def configure(project=None):
+    global PROJECT
+    text = (str(project) if project is not None else '').strip()
+    if text:
+        PROJECT = os.path.abspath(os.path.expanduser(text))
+
+
+def _hermes_home():
+    from_env = (os.environ.get('HERMES_HOME') or '').strip()
+    if from_env:
+        return from_env
+    if os.name == 'nt':
+        win_local = os.path.join(
+            os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local'),
+            'hermes',
+        )
+        if os.path.isdir(win_local):
+            return win_local
+    return os.path.join(os.path.expanduser('~'), '.hermes')
+
+
+def _state_path():
+    return os.path.join(_hermes_home(), 'remote-bridge.json')
+
+
+def _backup_state_path():
+    return os.path.join(_hermes_home(), 'remote-bridge.backup.json')
+
+
+def _stop_marker_path():
+    return os.path.join(_hermes_home(), 'remote-bridge.stop')
+
+
+def _supervisor_pid_path():
+    return os.path.join(_hermes_home(), 'remote-bridge-supervisor.pid')
+
+
+def _resolve_node():
+    found = shutil.which('node')
+    if found and os.path.isfile(found):
+        return found
+    if os.name == 'nt':
+        win_default = r'C:\Program Files\nodejs\node.exe'
+        if os.path.isfile(win_default):
+            return win_default
+        local_app = os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local')
+        for candidate in sorted(glob.glob(os.path.join(local_app, 'hermes', 'tools', 'node-*', 'node.exe')), reverse=True):
+            if os.path.isfile(candidate):
+                return candidate
+    return 'node'
+
+
+def _detect_local_ip():
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(('10.255.255.255', 1))
+        ip = sock.getsockname()[0]
+        sock.close()
+        if ip and not ip.startswith('127.'):
+            return ip
+    except Exception:
+        pass
+    return ''
+
+
+def _load_state():
+    try:
+        with open(_state_path(), encoding='utf-8') as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def _b32(data):
+    bits, buffer, out = 0, 0, ''
+    for byte in data:
+        buffer = (buffer << 8) | (byte & 0xFF)
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            out += ALPHABET[(buffer >> bits) & 31]
+    if bits:
+        out += ALPHABET[(buffer << (5 - bits)) & 31]
+    return out
+
+
+def _group(code, size):
+    return '-'.join(code[i:i + size] for i in range(0, len(code), size))
+
+
+def _secret_bytes(secret):
+    '''Decode the Crockford-base32 pair secret back into 5 raw bytes.'''
+    cleaned = re.sub(r'[\s-]+', '', str(secret or '')).upper().replace('O', '0')
+    cleaned = cleaned.replace('I', '1').replace('L', '1')
+    buffer, bits, out = 0, 0, []
+    for ch in cleaned:
+        idx = ALPHABET.find(ch)
+        if idx < 0:
+            continue
+        buffer = (buffer << 5) | idx
+        bits += 5
+        if bits >= 8:
+            bits -= 8
+            out.append((buffer >> bits) & 0xFF)
+    return bytes(out[:5])
+
+
+def _lan_code(secret):
+    raw = _secret_bytes(secret)
+    return _group(_b32(raw), 4) if len(raw) == 5 else ''
+
+
+def _direct_code(ip, port, secret):
+    raw = _secret_bytes(secret)
+    if len(raw) != 5 or not ip:
+        return ''
+    octets = []
+    for part in str(ip).split('.'):
+        try:
+            value = int(part)
+        except ValueError:
+            return ''
+        if value < 0 or value > 255:
+            return ''
+        octets.append(value)
+    if len(octets) != 4:
+        return ''
+    if int(port) == BRIDGE_PORT:
+        return _group(_b32(bytes(octets) + raw), 5)
+    port_bytes = bytes([(int(port) >> 8) & 0xFF, int(port) & 0xFF])
+    return _group(_b32(bytes(octets) + port_bytes + raw), 6)
+
+
+def _http_json(path, timeout=2.0):
+    url = 'http://127.0.0.1:%d%s' % (BRIDGE_PORT, path)
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as res:
+            return json.loads(res.read().decode('utf-8', 'replace'))
+    except Exception:
+        return None
+
+
+def _pair_details():
+    state = _load_state()
+    health = _http_json('/health') or {}
+    secret = state.get('pairSecret', '')
+    lan = _lan_code(secret)
+    direct = ''
+    for url in health.get('urls') or []:
+        match = re.match(r'^https?://([^:/]+):(\d+)', str(url))
+        if match and not match.group(1).startswith('127.'):
+            direct = _direct_code(match.group(1), int(match.group(2)), secret)
+            if direct:
+                break
+    if not direct:
+        detected_ip = _detect_local_ip()
+        if detected_ip:
+            direct = _direct_code(detected_ip, BRIDGE_PORT, secret)
+    return {
+        'hostId': state.get('hostId', health.get('hostId', '')),
+        'lanCode': lan,
+        'directCode': direct,
+        'urls': health.get('urls') or [],
+        'hermesActive': bool(health.get('hermesActive', False)),
+    }
+
+
+def _ok(**kwargs):
+    return json.dumps({'success': True, **kwargs}, ensure_ascii=False)
+
+
+def remote_pair_status(args=None, **kwargs):
+    try:
+        health = _http_json('/health')
+        state = _load_state()
+        return _ok(
+            bridgeRunning=bool(health and health.get('service') == 'hermes-remote-bridge'),
+            hermesActive=bool(health and health.get('hermesActive')),
+            hostId=state.get('hostId', ''),
+            port=BRIDGE_PORT,
+            project=PROJECT,
+        )
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
+def remote_pair_info(args=None, **kwargs):
+    try:
+        health = _http_json('/health')
+        if not health:
+            return json.dumps({
+                'success': False,
+                'error': 'Bridge belum aktif. Jalankan `hermes remote start` atau buka panel Remote di Desktop.',
+            }, ensure_ascii=False)
+        info = _pair_details()
+        info['warning'] = '' if info['hermesActive'] else 'Hermes gateway belum aktif di host'
+        return _ok(**info)
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
+def remote_pair_start(args=None, **kwargs):
+    try:
+        status = json.loads(remote_pair_status({}))
+        if status.get('bridgeRunning'):
+            details = _pair_details()
+            details.update({'started': False, 'alreadyRunning': True})
+            return _ok(**details)
+        project = kwargs.get('project') or PROJECT
+        if not os.path.isdir(project):
+            return json.dumps({
+                'success': False,
+                'error': 'Folder aplikasi tidak ditemukan: %s' % project,
+            }, ensure_ascii=False)
+        script_path = os.path.join(project, 'scripts', 'lan-bridge.mts')
+        if not os.path.isfile(script_path):
+            return json.dumps({
+                'success': False,
+                'error': 'Script bridge tidak ditemukan: %s' % script_path,
+            }, ensure_ascii=False)
+        try:
+            if os.path.isfile(_stop_marker_path()):
+                os.remove(_stop_marker_path())
+        except Exception:
+            pass
+        flags = (
+            getattr(subprocess, 'DETACHED_PROCESS', 0)
+            | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+            | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        )
+        command = [_resolve_node(), '--no-warnings', '--experimental-strip-types', script_path, '--supervised', '--port', str(BRIDGE_PORT)]
+        subprocess.Popen(
+            command, cwd=project,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=flags if os.name == 'nt' else 0,
+            start_new_session=os.name != 'nt',
+        )
+        for _ in range(20):
+            health = _http_json('/health', timeout=1.0)
+            if health and health.get('service') == 'hermes-remote-bridge':
+                details = _pair_details()
+                details.update({'started': True, 'alreadyRunning': False})
+                return _ok(**details)
+            import time
+            time.sleep(0.5)
+        return json.dumps({
+            'success': False,
+            'error': 'Bridge tidak merespons dalam 10 detik setelah dijalankan.',
+        }, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
+
+def _listening_pids(port):
+    """Return PIDs listening on a loopback/all-interface TCP port."""
+    pids = []
+    try:
+        if os.name == 'nt':
+            out = subprocess.run(['netstat', '-ano', '-p', 'tcp'], capture_output=True,
+                                 text=True, timeout=6).stdout
+            for line in out.splitlines():
+                if (':%d' % port) in line and 'LISTENING' in line.upper():
+                    tail = line.strip().split()
+                    if tail and tail[-1].isdigit():
+                        pids.append(int(tail[-1]))
+        else:
+            out = subprocess.run(['lsof', '-ti', 'tcp:%d' % port], capture_output=True,
+                                 text=True, timeout=6).stdout
+            pids = [int(p) for p in out.split() if p.strip().isdigit()]
+    except Exception:
+        pass
+    return sorted(set(p for p in pids if p != os.getpid()))
+
+
+def remote_pair_stop(args=None, **kwargs):
+    """Stop the supervised bridge and any worker listening on the local port."""
+    try:
+        try:
+            os.makedirs(os.path.dirname(_stop_marker_path()), exist_ok=True)
+            with open(_stop_marker_path(), 'w', encoding='utf-8') as fh:
+                fh.write('stop\n')
+        except Exception:
+            pass
+        sup_pid = None
+        try:
+            with open(_supervisor_pid_path(), encoding='utf-8') as fh:
+                sup_pid = int(fh.read().strip())
+        except Exception:
+            sup_pid = None
+        pids = _listening_pids(BRIDGE_PORT)
+        if sup_pid and sup_pid != os.getpid() and sup_pid not in pids:
+            pids.append(sup_pid)
+        for pid in pids:
+            try:
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/PID', str(pid), '/F', '/T'],
+                                   capture_output=True, timeout=8)
+                else:
+                    os.kill(pid, 15)
+            except Exception:
+                pass
+        return _ok(stopped=bool(pids), pids=pids)
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
+def remote_pair_unpair(args=None, **kwargs):
+    """Stop the bridge and delete its credentials so paired phones lose access."""
+    try:
+        stopped = json.loads(remote_pair_stop({}))
+        removed = False
+        for candidate in (_state_path(), _backup_state_path()):
+            if os.path.isfile(candidate):
+                os.remove(candidate)
+                removed = True
+        return _ok(
+            stopped=bool(stopped.get('stopped')),
+            credentialsRemoved=removed,
+            note='HP perlu di-pair ulang. Auto-start masih terpasang jika belum dihapus dengan `npm run bridge:remove-autostart`.',
+        )
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
+HANDLERS = {
+    'remote_pair_status': remote_pair_status,
+    'remote_pair_info': remote_pair_info,
+    'remote_pair_start': remote_pair_start,
+    'remote_pair_stop': remote_pair_stop,
+    'remote_pair_unpair': remote_pair_unpair,
+}
+
+
+def qr_svg():
+    '''Fetch the bridge's loopback-only QR page and return just its SVG.'''
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:%d/pair-local' % BRIDGE_PORT, timeout=3) as res:
+            html = res.read().decode('utf-8', 'replace')
+        match = re.search(r'<svg[\s\S]*?</svg>', html)
+        return match.group(0) if match else ''
+    except Exception:
+        return ''

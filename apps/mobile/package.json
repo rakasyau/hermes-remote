@@ -1,0 +1,77 @@
+{
+  "name": "hermes-remote",
+  "version": "0.1.0",
+  "description": "Open-source mobile remote control for Hermes Desktop & Gateway over LAN, Tailscale, or public tunnels",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rakasyau/hermes-remote.git"
+  },
+  "keywords": [
+    "hermes",
+    "expo",
+    "react-native",
+    "remote",
+    "websocket",
+    "tailscale"
+  ],
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "main": "expo-router/entry",
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
+    "expo": "~58.1.0",
+    "expo-build-properties": "~58.0.12",
+    "expo-camera": "~58.0.14",
+    "expo-constants": "~58.0.16",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.15",
+    "expo-font": "~58.0.12",
+    "expo-haptics": "~58.0.8",
+    "expo-linking": "~58.0.17",
+    "expo-network": "~58.0.6",
+    "expo-router": "~58.0.33",
+    "expo-secure-store": "~58.0.3",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.30.1",
+    "react-native-web": "^0.21.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~58.0.4",
+    "qrcode": "^1.5.4",
+    "typescript": "~6.0.3",
+    "ws": "^8.23.1"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "test": "node --no-warnings --experimental-strip-types --import ./src/components/__tests__/register.mjs --test tests/projects.test.mts src/lib/__tests__/i18n.test.ts src/lib/hermes/__tests__/attachments.test.ts src/lib/hermes/__tests__/connect.test.ts src/lib/hermes/__tests__/sessionModel.test.ts src/lib/hermes/__tests__/sessions.test.ts src/components/__tests__/ansi.test.ts src/components/__tests__/markdown.test.ts src/components/__tests__/normalize.test.ts src/components/__tests__/smoke.test.tsx src/components/__tests__/streaming.test.tsx src/components/__tests__/TranscriptMessage.test.tsx",
+    "bridge": "node --no-warnings --experimental-strip-types scripts/lan-bridge.mts",
+    "pair": "node --no-warnings --experimental-strip-types scripts/lan-bridge.mts --print-pair",
+    "bridge:autostart": "node --no-warnings --experimental-strip-types scripts/lan-bridge.mts --install-startup",
+    "bridge:remove-autostart": "node --no-warnings --experimental-strip-types scripts/lan-bridge.mts --uninstall-startup",
+    "plugin:install": "node --no-warnings --experimental-strip-types scripts/install-plugin.mts",
+    "plugin:uninstall": "node --no-warnings --experimental-strip-types scripts/install-plugin.mts --uninstall",
+    "smoke": "node --no-warnings --experimental-strip-types scripts/smoke.mts",
+    "smoke:projects": "node --no-warnings --experimental-strip-types scripts/smoke-projects.mts",
+    "smoke:project-create": "node --no-warnings --experimental-strip-types scripts/smoke-project-create.mts",
+    "smoke:turn": "node --no-warnings --experimental-strip-types scripts/smoke-turn.mts",
+    "smoke:bridge": "node --no-warnings --experimental-strip-types scripts/smoke-bridge.mts",
+    "lint": "expo lint"
+  },
+  "private": true
+}
