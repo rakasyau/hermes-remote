@@ -144,3 +144,23 @@ test('an unterminated fence mid-stream renders as code, not as escaped markers',
   assert.match(html, /print\(&#x27;halo&#x27;\)|print\(&quot;halo&quot;\)|print\(&quot;halo/);
   assert.doesNotMatch(html, /```/);
 });
+
+test('assistant MEDIA image tags, markdown images, and structured image attachments render image cards', () => {
+  const mediaHtml = render(assistant('Hasil render:\nMEDIA:D:\\temp\\chart.png'));
+  assert.match(mediaHtml, /data-testid="transcript-image"/);
+  assert.match(mediaHtml, /chart\.png/);
+  assert.doesNotMatch(mediaHtml, /MEDIA:D:/);
+
+  const mdHtml = render(assistant('![pratinjau](https://example.com/preview.png)'));
+  assert.match(mdHtml, /data-testid="transcript-image"/);
+  assert.match(mdHtml, /pratinjau/);
+
+  const structHtml = render({
+    key: 'a-img',
+    role: 'assistant',
+    text: 'Ini hasilnya\n[gambar]',
+    images: [`data:image/png;base64,${'A'.repeat(40)}`],
+  });
+  assert.match(structHtml, /data-testid="transcript-image"/);
+  assert.doesNotMatch(structHtml, /\[gambar\]/);
+});

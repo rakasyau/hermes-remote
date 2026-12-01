@@ -1,26 +1,102 @@
-# Hermes Remote
+<p align="center">
+  <img src="docs/assets/logo.png" width="96" height="96" alt="Hermes Remote Logo" />
+</p>
 
-**Hermes Remote** is an open-source mobile companion (Expo / React Native) and lightweight host bridge for controlling your local **Hermes Desktop & Gateway** sessions from Android or iOS — with **one-time permanent pairing** (QR code or short pairing code) and automatic multi-network failover across **Wi-Fi LAN, Tailscale, USB (`adb reverse`), and public tunnels**.
+<h1 align="center">Hermes Remote</h1>
 
-> **Bahasa Indonesia**: Ringkasan cepat & panduan penggunaan dalam Bahasa Indonesia tersedia di [bagian bawah halaman ini](#ringkasan-bahasa-indonesia).
+<p align="center">
+  Open-source mobile companion (Android / Expo React Native) and standalone Hermes plugin to control your local <strong>Hermes Desktop &amp; Gateway</strong> sessions from your phone — with <strong>one-time permanent pairing</strong>, automatic multi-network failover, and built-in in-app updates.
+</p>
+
+<p align="center">
+  <a href="https://github.com/rakasyau/hermes-remote/releases/latest">Download Latest APK</a> ·
+  <a href="#quick-start-no-clone-or-build-needed">Quick Start</a> ·
+  <a href="#ringkasan-bahasa-indonesia">Panduan Bahasa Indonesia</a>
+</p>
 
 ---
 
 ## Features
 
-- **One-Time Permanent Pairing**: Connect once via **QR Code**, **8-character LAN / USB code**, **15/18-character cross-network code**, or `hermesremote://pair?...` deep link. Credentials persist permanently on host (`remote-bridge.json` + atomic `remote-bridge.backup.json`) and device (`SecureStore`).
-- **Multi-Network Failover & Auto-Rediscovery**: Automatically probes and switches between `Wi-Fi LAN`, `Tailscale IP / MagicDNS`, `Public Tunnel`, and USB routes (`hostId` subnet rediscovery recovers seamlessly even if your PC's DHCP IP changes after a reboot).
+- **Zero-Clone Plugin & Prebuilt APK**: Install the prebuilt Android `.apk` from [GitHub Releases](https://github.com/rakasyau/hermes-remote/releases/latest) and install the standalone **Hermes Remote** plugin with a single `hermes plugins install` command — no repo clone or manual `npm install` needed.
+- **In-App Update Notifications & One-Tap Install**: Automatically checks [GitHub Releases](https://github.com/rakasyau/hermes-remote/releases/latest) on launch (and on demand via **Check update**), shows release notes, streams the new `.apk` with live progress, and launches Android's package installer automatically.
+- **One-Time Permanent Pairing**: Connect once via **QR Code**, **8-character LAN / USB code**, **15/18-character cross-network code**, or `hermesremote://pair?...` deep link. Credentials persist across PC and phone restarts (`remote-bridge.json` + `SecureStore`).
+- **Multi-Network Failover & Auto-Rediscovery**: Automatically probes and switches between `Wi-Fi LAN`, `Tailscale IP / MagicDNS`, `Public Tunnel`, and USB (`adb reverse`), with `hostId` subnet rediscovery if your PC's DHCP IP changes after a reboot.
 - **Full Hermes Workspace Parity**:
-  - **Sessions**: Search, filter (`All` / `Active` / `Pinned` / `Archived`), pin, archive, rename, branch, move workspace folder, compress/reset, and delete sessions (`session.mutate` with revision/generation fences).
-  - **Projects**: Browse project trees (`projects.tree`), browse host folders/drives remotely, create/delete projects, and launch project-scoped or general sessions.
+  - **Sessions**: Search, filter (`All` / `Active` / `Pinned` / `Archived`), pin, archive, rename, branch, move workspace folder, compress/reset, and delete sessions.
+  - **Projects**: Browse project trees, browse host folders/drives remotely, create/delete projects, and launch project-scoped or general sessions.
   - **Capabilities**: Inspect, search Hub, install, and reload **Skills**, toggle **Plugins**, and inspect/reload **MCP** servers.
-  - **Automations**: Create, trigger, pause, resume, and remove scheduled cron jobs (`cron.manage` / `cron.submit`).
-- **Rich Chat & Tool Execution**: Streaming Markdown replies, horizontally scrollable tables, collapsible code blocks, structured ANSI-clean tool output cards, `/` slash commands, turn steering (`session.steer`), interrupt control, per-session model & reasoning selector, and native file/image attachments.
-- **Mobile Polish & Bilingual UI**:
-  - Instant **`ID` | `EN`** language toggle persisted on device.
-  - Reliable Android Edge-to-Edge keyboard lift (`KeyboardShiftView` / `useKeyboardInset`) across the chat composer and modals.
-- **Cross-Platform Supervised Auto-Start**:
-  - Background `--supervised` bridge daemon that respawns automatically on worker exit, wakes sleeping Hermes gateways non-blockingly on WebSocket ticket requests, and installs native auto-start on **Windows** (Startup VBS + `HKCU\...\Run`), **macOS** (`launchd` `LaunchAgent`), and **Linux** (`systemd --user`).
+  - **Automations**: Create, trigger, pause, resume, and remove scheduled cron jobs.
+- **Rich Chat, Images & Navigation**: Streaming Markdown replies, inline image previews with fullscreen zoom lightbox (`MEDIA:`, Markdown images, data URLs, and tool outputs via authenticated bridge streaming), floating **`Bottom` / `New messages`** jump button in every session, horizontally scrollable tables, collapsible code blocks, structured ANSI-clean tool cards, `/` slash commands, turn steering, interrupt control, and native file/image attachments.
+- **Mobile Polish & Bilingual UI**: Instant **`ID` | `EN`** toggle in the header and smooth Android Edge-to-Edge keyboard handling across the composer and modals.
+
+---
+
+## Quick Start (No Clone or Build Needed)
+
+### 1. Install the Android App
+
+1. Download **`Hermes-Remote-v0.2.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
+2. When a newer release is published in the future, Hermes Remote notifies you inside the app — tap **Update now** (**Update sekarang**) to download and install automatically.
+
+### 2. Install & Pair the Standalone Plugin on Your Computer
+
+Requires **Node.js `>= 20`** (`>= 22.6` recommended) and a working **Hermes CLI / Desktop** installation. No `git clone` or `npm install` is required — the bundled bridge runs directly inside the plugin:
+
+```bash
+hermes plugins install rakasyau/hermes-remote/plugins/hermes-remote --enable
+hermes remote pair
+```
+
+Or install **`rakasyau/hermes-remote/plugins/hermes-remote`** from **Hermes Desktop → Plugins** and open **Hermes Remote** from the sidebar.
+
+`hermes remote pair` automatically starts the local supervised host bridge on port `8765`, prints the QR code + 8-character LAN code (`XXXX-XXXX`) + cross-network code (`XXXXX-XXXXX-XXXXX`), and opens the crisp browser QR view at `http://127.0.0.1:8765/pair-local`.
+
+### 3. Scan Once from Your Phone
+
+1. Open **Hermes Remote** on your phone and tap **Scan QR Code** (or type the `XXXX-XXXX` code).
+2. *(Optional USB cable without shared Wi-Fi)* Run `adb reverse tcp:8765 tcp:8765` and connect with the 8-character code.
+
+### 4. *(Optional)* Enable Background Auto-Start on PC Boot
+
+```bash
+hermes remote autostart on
+```
+
+Or click **Aktifkan auto-start** inside the **Hermes Remote** panel in Hermes Desktop.
+
+Platform startup targets:
+- **Windows**: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Hermes_Remote_Bridge.vbs` + `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\HermesRemoteBridge`
+- **macOS**: `~/Library/LaunchAgents/dev.hermes.remote.bridge.plist` (`launchd`)
+- **Linux**: `~/.config/systemd/user/hermes-remote-bridge.service` (`systemd --user`)
+
+---
+
+## Managing, Disabling Auto-Start & Uninstalling
+
+Run these commands anytime on your computer:
+
+```bash
+# Disable OS login auto-start (and stop the running bridge)
+hermes remote autostart off
+
+# Stop the bridge temporarily (re-starts if auto-start or plugin is used)
+hermes remote stop
+
+# Revoke all paired phones & delete host credentials (remote-bridge*.json)
+hermes remote unpair
+
+# Remove the Hermes plugin completely
+hermes plugins remove hermes-remote
+```
+
+If you cloned the repository and used `npm run bridge:autostart` / `npm run plugin:install` instead of `hermes plugins install`, you can also use:
+
+```bash
+cd apps/mobile
+npm run bridge:remove-autostart
+npm run plugin:uninstall
+```
 
 ---
 
@@ -28,145 +104,58 @@
 
 ```text
 hermes-remote/
-├─ apps/mobile/                      Expo Router mobile app (SDK 58) & host bridge
+├─ docs/assets/logo.{svg,png}        App brand mark & adaptive icon sources
+├─ apps/mobile/                      Expo Router mobile app (SDK 58) & bridge source
+│  ├─ assets/                        App icons, Android adaptive/monochrome layers, & splash icon
+│  ├─ plugins/                       Expo config plugins (CMake short paths + HermesApkInstaller native module)
 │  ├─ src/
 │  │  ├─ app/                        Routes: /hosts, /scan, /pair, /workspace, /gateway/[id], /project/..., /session/...
-│  │  ├─ components/                 UI primitives, Composer, TranscriptMessage, Sessions/Projects/Capabilities/Automations panes
-│  │  └─ lib/                        i18n (`ID`/`EN`), useKeyboardInset, & `hermes/` RPC/pairing/connect client
+│  │  ├─ components/                 UI primitives, AppUpdateProvider, Composer, TranscriptMessage, workspace panes
+│  │  └─ lib/                        appUpdate, scrollBottom, i18n (`ID`/`EN`), useKeyboardInset, & `hermes/` client
 │  └─ scripts/
-│     ├─ lan-bridge.mts              HTTP/WS bridge, supervised launcher & cross-platform startup installer
-│     ├─ install-plugin.mts          Installs/uninstalls the companion plugin into `$HERMES_HOME`
-│     ├─ hermes-bin.mts              Cross-platform `hermes` CLI path resolver
-│     └─ smoke*.mts                  Live integration smoke scripts
-├─ plugins/hermes-remote/            Hermes CLI/Gateway & Desktop sidebar plugin (`hermes remote ...`)
+│     ├─ lan-bridge.mts              Host bridge, supervised launcher & cross-platform startup installer
+│     ├─ build-plugin-bridge.mts     Bundles lan-bridge.mts into plugins/hermes-remote/bridge/lan-bridge.mjs
+│     ├─ generate-icons.py           Generates logo, Expo assets, & Android launcher/splash resources
+│     └─ install-plugin.mts          Local dev helper to copy plugins/hermes-remote into $HERMES_HOME
+├─ plugins/hermes-remote/            Self-contained Hermes CLI, Agent Tool & Desktop sidebar plugin
+│  ├─ bridge/lan-bridge.mjs          Bundled standalone host bridge (zero npm install needed)
 │  ├─ plugin.yaml                    Manifest & configuration schema
 │  ├─ __init__.py                    CLI (`hermes remote`), slash command (`/remote`), & auto-start hook
-│  ├─ tools.py                       Stateless handlers & portable project path resolver
+│  ├─ tools.py                       Stateless handlers & bridge/autostart lifecycle
 │  ├─ dashboard/plugin_api.py        FastAPI routes for the Desktop UI
 │  ├─ desktop/plugin.js              Hermes Desktop sidebar panel
-│  ├─ skills/hermes-remote-pairing/  Bundled agent pairing skill
 │  └─ selftest.py                    Offline unit self-test for plugin helpers
-├─ scripts/
-│  └─ ws-no-origin-proxy.py          Optional WebSocket origin proxy for local web preview debugging
-├─ CONTRIBUTING.md
-├─ SECURITY.md
-└─ LICENSE                           MIT License
+└─ .github/workflows/                Manual Android APK release workflow
 ```
 
 ---
 
-## Prerequisites
+## Development & Building from Source
 
-- **Node.js `>= 22.6.0`** (uses built-in `--experimental-strip-types`)
-- **Python `3.10+`** (for the Hermes plugin and `selftest.py`)
-- **Hermes CLI / Gateway** installed and working on the host computer
-- **Expo / Mobile tooling**: Android Studio (Android SDK) or Xcode for local native builds (`npx expo prebuild` / `npx expo run:android` / EAS Build)
-
----
-
-## Quick Start
-
-### 1. Clone & Install
+Contributors who want to modify the app, bridge, or plugin locally need **Node.js `>= 22.6.0`**, **Python `3.10+`**, and Android Studio / Xcode:
 
 ```bash
 git clone https://github.com/rakasyau/hermes-remote.git
 cd hermes-remote/apps/mobile
 npm install
-```
 
-### 2. Start the Host Bridge (and Optional Auto-Start)
-
-Run the bridge manually on your computer to display the terminal QR code, 8-character LAN code, and browser QR view (`http://127.0.0.1:8765/pair-local`):
-
-```bash
-npm run bridge
-```
-
-To install the **supervised background auto-start** for your OS so your paired phone reconnects automatically every time your computer boots:
-
-```bash
-npm run bridge:autostart
-```
-
-Platform implementations:
-- **Windows**: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Hermes_Remote_Bridge.vbs` + `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\HermesRemoteBridge`
-- **macOS**: `~/Library/LaunchAgents/dev.hermes.remote.bridge.plist` (`launchctl`)
-- **Linux**: `~/.config/systemd/user/hermes-remote-bridge.service` (`systemctl --user`)
-
-Useful bridge commands:
-- `npm run pair` — display the current QR code and pairing codes
-- `npm run bridge -- --new-token` — rotate credentials and invalidate previously paired phones
-- `npm run bridge -- --public-url https://hermes.example.com` — register a public HTTPS tunnel endpoint
-
-### 3. *(Optional)* Install the Hermes CLI & Desktop Plugin
-
-Link `plugins/hermes-remote` into your local `$HERMES_HOME`:
-
-```bash
-cd apps/mobile
-npm run plugin:install
-```
-
-After restarting Hermes Desktop (if running), the **Hermes Remote** entry appears in the Desktop sidebar, and `hermes remote status|pair|start|stop|unpair` plus `/remote` slash commands become available.
-
-### 4. Run or Build the Mobile App
-
-Start the Expo dev server:
-
-```bash
-cd apps/mobile
-npm start
-```
-
-Or generate native projects and run/build on Android or iOS:
-
-```bash
-cd apps/mobile
-npx expo run:android    # or npx expo run:ios
-```
-
-Inside the app, scan the QR code or type the **8-character LAN code** (`XXXX-XXXX`). If connecting over USB without shared Wi-Fi, run `adb reverse tcp:8765 tcp:8765` and use the same 8-character code.
-
----
-
-## Uninstalling / Disabling Auto-Start
-
-Stop the bridge and remove OS startup entries:
-
-```bash
-cd apps/mobile
-npm run bridge:remove-autostart
-```
-
-Remove the Hermes CLI & Desktop plugin links:
-
-```bash
-cd apps/mobile
-npm run plugin:uninstall
-```
-
-Revoke and delete host bridge credentials (`remote-bridge.json` and `remote-bridge.backup.json`):
-
-```bash
-hermes remote unpair
-```
-
----
-
-## Verification & Tests
-
-Run offline unit/component tests, static checks, and plugin self-tests from `apps/mobile`:
-
-```bash
-cd apps/mobile
+# Run offline tests, static analysis, and plugin self-tests
 npm test
 npm run typecheck
 npx expo lint
 npx expo-doctor
 python ../../plugins/hermes-remote/selftest.py
+hermes plugins validate ../../plugins/hermes-remote
+
+# Re-bundle standalone plugin bridge after editing scripts/lan-bridge.mts
+npm run build:plugin-bridge
+
+# Build & run locally on Android / iOS or start Expo dev server
+npx expo run:android    # or npx expo run:ios
+npm start
 ```
 
-When a local Hermes gateway is running, you can also run live integration checks:
+When a local Hermes gateway is running, live integration smoke tests are available via:
 
 ```bash
 npm run smoke
@@ -180,7 +169,7 @@ npm run smoke:bridge
 
 ## Security & Contributing
 
-- Read [SECURITY.md](SECURITY.md) for the authentication model, token rotation instructions, and vulnerability disclosure process.
+- Read [SECURITY.md](SECURITY.md) for the authentication model, token rotation instructions, trusted GitHub APK download validation, and vulnerability disclosure process.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening pull requests.
 - Released under the [MIT License](LICENSE).
 
@@ -188,16 +177,23 @@ npm run smoke:bridge
 
 ## Ringkasan Bahasa Indonesia
 
-**Hermes Remote** adalah aplikasi mobile pendamping (Expo / React Native) dan host bridge sumber terbuka untuk mengontrol **Hermes Desktop & Gateway** dari HP Android/iOS dengan **pairing sekali selamanya** (QR Code atau kode unik 8/15/18 karakter) serta perpindahan otomatis antar jaringan (**Wi-Fi LAN**, **Tailscale**, kabel **USB `adb reverse`**, atau **Public Tunnel**).
+**Hermes Remote** adalah aplikasi mobile pendamping (**Android**) dan plugin standalone untuk mengontrol **Hermes Desktop & Gateway** dari HP Anda dengan **pairing sekali selamanya**, pratinjau gambar inline & *lightbox*, tombol cepat **Ke bawah / Pesan baru** pada setiap sesi, serta **notifikasi & instalasi pembaruan otomatis** langsung dari dalam aplikasi.
 
-### Cara Cepat Menjalankan
-1. **Pasang dependensi**: `cd apps/mobile && npm install`
-2. **Jalankan bridge / pasang auto-start**:
-   - `npm run bridge` (jalankan sekali) atau `npm run bridge:autostart` (aktif otomatis saat komputer dinyalakan; mendukung Windows Startup/Registry, macOS `launchd`, & Linux `systemd --user`).
-3. ***(Opsional)* Pasang plugin Hermes CLI & Desktop**: `npm run plugin:install` lalu restart Hermes Desktop agar menu **Hermes Remote** dan perintah `hermes remote pair|status|start|stop|unpair` aktif.
-4. **Jalankan aplikasi HP**: `npm start` atau `npx expo run:android`, lalu pindai QR / masukkan kode `XXXX-XXXX`. Mode bahasa antarmuka **ID | EN** bisa diganti kapan saja langsung dari header aplikasi.
+### Cara Pakai (Tanpa Clone Repo & Tanpa Build Manual)
+1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.2.0.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya.
+2. **Pasang Plugin di Komputer (1 Langkah)**:
+   ```bash
+   hermes plugins install rakasyau/hermes-remote/plugins/hermes-remote --enable
+   hermes remote pair
+   ```
+   *(Atau pasang `rakasyau/hermes-remote/plugins/hermes-remote` dari menu **Plugins** di Hermes Desktop lalu buka tab **Hermes Remote** di sidebar.)*
+3. **Scan QR / Masukkan Kode**: Pindai QR atau ketik kode `XXXX-XXXX` dari aplikasi HP. Mode bahasa **ID | EN** bisa diganti langsung dari header aplikasi.
+4. ***(Opsional)* Auto-Start Saat PC Dinyalakan**:
+   ```bash
+   hermes remote autostart on
+   ```
 
 ### Mematikan Auto-Start & Melepas Integrasi
-- Matikan auto-start & hentikan bridge: `cd apps/mobile && npm run bridge:remove-autostart`
-- Cabut seluruh akses HP & hapus kredensial: `hermes remote unpair`
-- Lepas plugin dari Hermes Desktop & CLI: `cd apps/mobile && npm run plugin:uninstall`
+- Matikan auto-start: `hermes remote autostart off`
+- Cabut semua akses HP & hapus kredensial bridge: `hermes remote unpair`
+- Hapus plugin Hermes Remote: `hermes plugins remove hermes-remote`

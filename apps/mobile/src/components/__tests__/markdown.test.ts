@@ -32,6 +32,7 @@ function flat(blocks: Block[], depth = 0): string {
       case 'table': return `[table]${[block.header, ...block.rows]
         .map((row) => row.map((cell) => flatInline(cell)).join(' ; '))
         .join(' / ')}[/table]`;
+      case 'image': return `[img:${block.alt}](${block.src})`;
     }
   }).join('\n');
 }
@@ -133,4 +134,9 @@ test('unicode and emoji survive parsing untouched', () => {
 test('horizontal rules are recognised only on their own line', () => {
   assert.equal(parse('---'), '[hr]');
   assert.equal(parse('teks --- teks'), 'teks --- teks');
+});
+
+test('markdown images and MEDIA image tags parse as image blocks', () => {
+  assert.equal(parse('Lihat ![diagram](https://example.com/chart.png)'), 'Lihat\n[img:diagram](https://example.com/chart.png)');
+  assert.equal(parse('MEDIA:D:\\out\\snap.png'), '[img:snap.png](D:\\out\\snap.png)');
 });

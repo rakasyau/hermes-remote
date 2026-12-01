@@ -304,66 +304,73 @@ export async function probeHost(
     return { state: 'offline', checkedAt: Date.now(), detail: 'URL kosong' };
   }
 
-  try {
-    return await Promise.any(
-      candidates.map(async (origin): Promise<ProbeResult> => {
-        const t0 = Date.now();
-        const res = await fetchWithTimeout(`${origin}/health`, {}, timeoutMs);
-        const latencyMs = Date.now() - t0;
-        const data = await res.json().catch(() => null) as {
-          service?: string;
-          hostId?: string;
-          name?: string;
-          hermesActive?: boolean;
-        } | null;
+  const probeOrigin = async (origin: string, limitMs: number): Promise<ProbeResult> => {
+    const t0 = Date.now();
+    const res = await fetchWithTimeout(`${origin}/health`, {}, limitMs);
+    const latencyMs = Date.now() - t0;
+    const data = await res.json().catch(() => null) as {
+      service?: string;
+      hostId?: string;
+      name?: string;
+      hermesActive?: boolean;
+    } | null;
 
-        if (data?.service === 'hermes-remote-bridge') {
-          if (config.hostId && data.hostId && data.hostId !== config.hostId) {
-            throw new Error('wrong host');
-          }
-          let syncedUrls: string[] | undefined;
-          if (token || config.authMode === 'none') {
-            try {
-              const epRes = await fetchWithTimeout(
-                `${origin}/api/auth/endpoints`,
-                { method: 'GET', headers: buildAuthHeaders(config.authMode, token) },
-                1500,
-              );
-              if (epRes.ok) {
-                const ep = await epRes.json() as { urls?: string[] };
-                if (Array.isArray(ep?.urls) && ep.urls.length > 0) {
-                  syncedUrls = uniqueUrls([origin, ...ep.urls]);
-                }
-              }
-            } catch {
-              // ignore endpoint sync failure during health check
+    if (data?.service === 'hermes-remote-bridge') {
+      if (config.hostId && data.hostId && data.hostId !== config.hostId) {
+        throw new Error('wrong host');
+      }
+      let syncedUrls: string[] | undefined;
+      if (token || config.authMode === 'none') {
+        try {
+          const epRes = await fetchWithTimeout(
+            `${origin}/api/auth/endpoints`,
+            { method: 'GET', headers: buildAuthHeaders(config.authMode, token) },
+            1500,
+          );
+          if (epRes.ok) {
+            const ep = await epRes.json() as { urls?: string[] };
+            if (Array.isArray(ep?.urls) && ep.urls.length > 0) {
+              syncedUrls = uniqueUrls([origin, ...ep.urls]);
             }
           }
-          return {
-            state: data.hermesActive === false ? 'hermes_stopped' : 'online',
-            activeUrl: origin,
-            via: classifyUrl(origin),
-            latencyMs,
-            checkedAt: Date.now(),
-            syncedUrls,
-            syncedName: data.name,
-            syncedHostId: data.hostId,
-          };
+        } catch {
+          // ignore endpoint sync failure during health check
         }
+      }
+      return {
+        state: data.hermesActive === false ? 'hermes_stopped' : 'online',
+        activeUrl: origin,
+        via: classifyUrl(origin),
+        latencyMs,
+        checkedAt: Date.now(),
+        syncedUrls,
+        syncedName: data.name,
+        syncedHostId: data.hostId,
+      };
+    }
 
-        if (res.status < 500) {
-          return {
-            state: 'online',
-            activeUrl: origin,
-            via: classifyUrl(origin),
-            latencyMs,
-            checkedAt: Date.now(),
-          };
-        }
-        throw new Error(`HTTP ${res.status}`);
-      }),
-    );
+    if (res.status < 500) {
+      return {
+        state: 'online',
+        activeUrl: origin,
+        via: classifyUrl(origin),
+        latencyMs,
+        checkedAt: Date.now(),
+      };
+    }
+    throw new Error(`HTTP ${res.status}`);
+  };
+
+  try {
+    return await probeOrigin(candidates[0], Math.min(1500, timeoutMs));
   } catch {
+    if (candidates.length > 1) {
+      try {
+        return await Promise.any(candidates.slice(1).map((origin) => probeOrigin(origin, timeoutMs)));
+      } catch {
+        // fall through to offline
+      }
+    }
     return { state: 'offline', checkedAt: Date.now(), detail: 'Tidak terjangkau' };
   }
 }

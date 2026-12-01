@@ -1,18 +1,30 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Image,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import {
+  dedupeImages,
+  extractEmbeddedDataImages,
+  extractUserImageDirectives,
+  resolveImageSource,
+  type MediaConnectionInfo,
+} from '../lib/hermes/media';
 import type { ChatMessage } from '../lib/hermes/types';
 import { useI18n, type Language } from '../lib/i18nContext';
+import { useTranscriptMedia } from '../lib/mediaContext';
 import { isSafeHref, parseMarkdown, type Alignment, type Block, type Inline } from './transcript/markdown';
 import { sanitizeTerminalText } from './transcript/ansi';
 import { parseToolHeadline, type ToolMeta } from './transcript/normalize';
@@ -287,6 +299,274 @@ function ListBlock({
   );
 }
 
+function stripStandaloneImagePlaceholders(text: string): string {
+  return text
+    .replace(/(?:^|\n)[ \t]*(?:\[gambar\]|\[image\])[ \t]*(?=\n|$)/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function collectMarkdownBlockImages(blocks: Block[]): Set<string> {
+  const seen = new Set<string>();
+  const walk = (items: Block[]) => {
+    for (const block of items) {
+      if (block.type === 'image') seen.add(block.src.trim());
+      else if (block.type === 'blockquote') walk(block.children);
+      else if (block.type === 'list') {
+        for (const item of block.items) walk(item.blocks);
+      }
+    }
+  };
+  walk(blocks);
+  return seen;
+}
+
+function clampAspectRatio(width?: number, height?: number): number {
+  if (!width || !height || width <= 0 || height <= 0) return 4 / 3;
+  return Math.max(0.6, Math.min(2.2, width / height));
+}
+
+function TranscriptImageFrame({
+  rawSrc,
+  resolvedUri,
+  headers,
+  label,
+  isRemoteUrl,
+  awaitingAuth,
+  onOpenLink,
+  onRetry,
+}: {
+  rawSrc: string;
+  resolvedUri: string;
+  headers?: Record<string, string>;
+  label: string;
+  isRemoteUrl: boolean;
+  awaitingAuth?: boolean;
+  onOpenLink?: (href: string) => void;
+  onRetry: () => void;
+}) {
+  const { tx } = useI18n();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const needsWebFetch = Platform.OS === 'web' && Boolean(headers) && /^https?:/i.test(resolvedUri);
+  const [webObjectUrl, setWebObjectUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState(4 / 3);
+  const [stageWidth, setStageWidth] = useState(0);
+  const [lightbox, setLightbox] = useState(false);
+  const [lockedSource, setLockedSource] = useState<{ uri: string; headers?: Record<string, string> } | null>(null);
+  const stageHeight =
+    stageWidth > 0
+      ? Math.max(140, Math.min(240, Math.round(stageWidth / aspectRatio)))
+      : 200;
+
+  useEffect(() => {
+    if (!needsWebFetch || awaitingAuth) return;
+    let alive = true;
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
+
+    fetch(resolvedUri, { headers, signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        if (!alive) return;
+        objectUrl = URL.createObjectURL(blob);
+        setWebObjectUrl(objectUrl);
+      })
+      .catch(() => {
+        if (alive) {
+          setLoading(false);
+          setFailed(true);
+        }
+      });
+
+    return () => {
+      alive = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [needsWebFetch, awaitingAuth, resolvedUri, headers]);
+
+  const effectiveUri = needsWebFetch ? webObjectUrl : resolvedUri;
+  const imgSource = useMemo(() => {
+    if (awaitingAuth || !effectiveUri) return null;
+    return !needsWebFetch && headers ? { uri: effectiveUri, headers } : { uri: effectiveUri };
+  }, [awaitingAuth, effectiveUri, needsWebFetch, headers]);
+  const displaySource = !needsWebFetch && lockedSource ? lockedSource : imgSource;
+
+  if (!displaySource || failed) {
+    return (
+      <View style={styles.imageErrorCard}>
+        {failed ? (
+          <>
+            <Text style={styles.imageErrorText} numberOfLines={2}>
+              {tx(`Gagal memuat gambar: ${label}`, `Failed to load image: ${label}`)}
+            </Text>
+            <Pressable
+              onPress={onRetry}
+              accessibilityRole="button"
+              hitSlop={6}
+              style={styles.imageErrorRetryBtn}
+            >
+              <Text style={styles.imageRetryLabel}>{tx('Muat ulang', 'Reload')}</Text>
+            </Pressable>
+          </>
+        ) : (
+          <View style={styles.imageLoadingRow}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={styles.imageCaption} numberOfLines={1}>{label}</Text>
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <>
+      <Pressable
+        onPress={() => setLightbox(true)}
+        accessibilityRole="button"
+        accessibilityLabel={tx(`Lihat gambar ${label}`, `View image ${label}`)}
+        style={({ pressed }) => [styles.imageFrameWrap, pressed && { opacity: 0.9 }]}
+      >
+        <View
+          style={[styles.imageStage, { height: stageHeight }]}
+          pointerEvents="none"
+          onLayout={(e) => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0 && w !== stageWidth) {
+              setStageWidth(w);
+            }
+          }}
+        >
+          <Image
+            source={displaySource}
+            style={{ width: stageWidth > 0 ? stageWidth : '100%', height: stageHeight }}
+            resizeMode="contain"
+            onLoad={(e) => {
+              const src = e.nativeEvent?.source;
+              setAspectRatio(clampAspectRatio(src?.width, src?.height));
+              if (!needsWebFetch && imgSource) setLockedSource(imgSource);
+              setLoading(false);
+            }}
+            onError={() => {
+              setLoading(false);
+              setFailed(true);
+            }}
+          />
+          {loading ? (
+            <View style={styles.imageOverlay}>
+              <ActivityIndicator size="small" color={colors.accent} />
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.imageFooter} pointerEvents="none">
+          <Text style={styles.imageCaption} numberOfLines={1}>{label}</Text>
+          <Text style={styles.imageZoomHint}>{tx('Perbesar', 'Zoom')}</Text>
+        </View>
+      </Pressable>
+
+      <Modal
+        visible={lightbox}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLightbox(false)}
+      >
+        <View style={styles.lightboxBackdrop}>
+          <View style={styles.lightboxHeader}>
+            <Text style={styles.lightboxTitle} numberOfLines={1}>{label}</Text>
+            <View style={styles.lightboxActions}>
+              {isRemoteUrl && isSafeHref(rawSrc) ? (
+                <Pressable
+                  onPress={() => openHref(rawSrc, onOpenLink)}
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  style={styles.lightboxBtn}
+                >
+                  <Text style={styles.lightboxBtnText}>{tx('Buka', 'Open')}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => setLightbox(false)}
+                accessibilityRole="button"
+                accessibilityLabel={tx('Tutup pratinjau gambar', 'Close image preview')}
+                hitSlop={8}
+                style={styles.lightboxCloseBtn}
+              >
+                <Text style={styles.lightboxCloseText}>✕</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <ScrollView
+            style={styles.lightboxScroll}
+            contentContainerStyle={styles.lightboxContent}
+            maximumZoomScale={4}
+            minimumZoomScale={1}
+            centerContent
+          >
+            <Image
+              source={displaySource}
+              style={{
+                width: Math.max(240, Math.round(winWidth - 24)),
+                height: Math.max(240, Math.round(winHeight - 160)),
+              }}
+              resizeMode="contain"
+            />
+          </ScrollView>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+function TranscriptImageCard({
+  src,
+  alt,
+  caret,
+  onOpenLink,
+}: {
+  src: string;
+  alt?: string;
+  caret?: boolean;
+  onOpenLink?: (href: string) => void;
+}) {
+  const { tx } = useI18n();
+  const mediaConn: MediaConnectionInfo | null = useTranscriptMedia();
+  const [retryCount, setRetryCount] = useState(0);
+  const awaitingAuth = Boolean(mediaConn && mediaConn.authMode && mediaConn.authMode !== 'none' && !mediaConn.token);
+  const resolved = useMemo(() => resolveImageSource(src, mediaConn, alt), [src, mediaConn, alt]);
+
+  if (!resolved) {
+    return (
+      <View style={styles.imageCard} testID="transcript-image">
+        <Text style={styles.imageErrorText}>{tx('Sumber gambar tidak valid', 'Invalid image source')}</Text>
+        {caret ? <Text style={styles.caret}> ▍</Text> : null}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.imageCard} testID="transcript-image">
+      <TranscriptImageFrame
+        key={`${src}#${retryCount}`}
+        rawSrc={src}
+        resolvedUri={resolved.uri}
+        headers={resolved.headers}
+        label={resolved.label}
+        isRemoteUrl={resolved.isRemoteUrl}
+        awaitingAuth={awaitingAuth}
+        onOpenLink={onOpenLink}
+        onRetry={() => setRetryCount((n) => n + 1)}
+      />
+      {caret ? <Text style={styles.caret}> ▍</Text> : null}
+    </View>
+  );
+}
+
 function BlockView({
   block,
   onOpenLink,
@@ -338,6 +618,8 @@ function BlockView({
       );
     case 'table':
       return <TableBlock block={block} onOpenLink={onOpenLink} caret={caret} />;
+    case 'image':
+      return <TranscriptImageCard src={block.src} alt={block.alt} caret={caret} onOpenLink={onOpenLink} />;
     case 'hr':
       return (
         <>
@@ -352,10 +634,12 @@ function ToolCard({
   meta,
   text,
   defaultExpanded,
+  onOpenLink,
 }: {
   meta?: ToolMeta;
   text: string;
   defaultExpanded: boolean;
+  onOpenLink?: (href: string) => void;
 }) {
   const { lang, tx } = useI18n();
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -393,6 +677,13 @@ function ToolCard({
       </Pressable>
 
       {context ? <Text style={styles.toolContext} numberOfLines={3}>{context}</Text> : null}
+      {meta?.images && meta.images.length > 0 ? (
+        <View style={styles.imageStack}>
+          {meta.images.map((imgSrc, idx) => (
+            <TranscriptImageCard key={`${imgSrc}-${idx}`} src={imgSrc} onOpenLink={onOpenLink} />
+          ))}
+        </View>
+      ) : null}
       {expanded && detail ? (
         <ScrollView style={styles.toolOutputBox} nestedScrollEnabled testID="transcript-tool-output">
           <Text style={styles.toolOutput} selectable>{detail}</Text>
@@ -421,10 +712,40 @@ export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLi
   const { lang } = useI18n();
   const { role, text, streaming } = item;
   const isTool = role === 'tool';
-  const blocks = useMemo(() => {
-    if (isTool || role === 'user') return [];
-    return parseMarkdown(sanitizeTerminalText(text));
-  }, [isTool, role, text]);
+  const sanitized = useMemo(() => sanitizeTerminalText(text), [text]);
+
+  const userPrepared = useMemo(() => {
+    if (role !== 'user') return { cleanText: '', images: [] as string[] };
+    const fromDirectives = extractUserImageDirectives(sanitized);
+    const fromData = extractEmbeddedDataImages(fromDirectives.cleanedText);
+    const combined = dedupeImages([
+      ...fromDirectives.images,
+      ...fromData.images,
+      ...(item.images ?? []),
+    ]);
+    const cleanText = combined.length > 0
+      ? stripStandaloneImagePlaceholders(fromData.cleanedText)
+      : fromData.cleanedText;
+    return { cleanText, images: combined };
+  }, [role, sanitized, item.images]);
+
+  const richPrepared = useMemo(() => {
+    if (isTool || role === 'user') {
+      return { blocks: [] as Block[], extraImages: [] as string[] };
+    }
+    const fromData = extractEmbeddedDataImages(sanitized);
+    const allAttached = dedupeImages([
+      ...fromData.images,
+      ...(item.images ?? []),
+    ]);
+    const textForMarkdown = allAttached.length > 0
+      ? stripStandaloneImagePlaceholders(fromData.cleanedText)
+      : fromData.cleanedText;
+    const blocks = parseMarkdown(textForMarkdown);
+    const inBlocks = collectMarkdownBlockImages(blocks);
+    const extraImages = allAttached.filter((src) => !inBlocks.has(src.trim()));
+    return { blocks, extraImages };
+  }, [isTool, role, sanitized, item.images]);
 
   const containerStyle = [
     styles.container,
@@ -445,24 +766,47 @@ export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLi
           meta={(item as ChatMessage & { tool?: ToolMeta }).tool}
           text={text}
           defaultExpanded={defaultExpandedTools}
+          onOpenLink={onOpenLink}
         />
       ) : role === 'user' ? (
-        // The user's own words are shown exactly as typed, never parsed, but
-        // control bytes from a pasted terminal session are still removed.
-        <Text style={styles.body} selectable>{sanitizeTerminalText(text)}</Text>
-      ) : blocks.length === 0 ? (
+        <View style={styles.userBodyWrap}>
+          {userPrepared.cleanText ? (
+            // The user's own words are shown literally without Markdown parsing.
+            <Text style={styles.body} selectable>{userPrepared.cleanText}</Text>
+          ) : null}
+          {userPrepared.images.length > 0 ? (
+            <View style={styles.imageStack}>
+              {userPrepared.images.map((imgSrc, idx) => (
+                <TranscriptImageCard key={`${imgSrc}-${idx}`} src={imgSrc} onOpenLink={onOpenLink} />
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : richPrepared.blocks.length === 0 && richPrepared.extraImages.length === 0 ? (
         <Text style={styles.body} selectable>{streaming ? '▍' : ''}</Text>
       ) : (
         <View {...(streaming ? { accessibilityLiveRegion: 'polite' as const } : null)}>
-          {blocks.map((block, index) => (
+          {richPrepared.blocks.map((block, index) => (
             <View key={index} style={index > 0 ? styles.blockGap : undefined}>
               <BlockView
                 block={block}
                 onOpenLink={onOpenLink}
-                caret={streaming && index === blocks.length - 1}
+                caret={streaming && richPrepared.extraImages.length === 0 && index === richPrepared.blocks.length - 1}
               />
             </View>
           ))}
+          {richPrepared.extraImages.length > 0 ? (
+            <View style={[styles.imageStack, richPrepared.blocks.length > 0 && styles.blockGap]}>
+              {richPrepared.extraImages.map((imgSrc, idx) => (
+                <TranscriptImageCard
+                  key={`${imgSrc}-${idx}`}
+                  src={imgSrc}
+                  onOpenLink={onOpenLink}
+                  caret={Boolean(streaming && idx === richPrepared.extraImages.length - 1)}
+                />
+              ))}
+            </View>
+          ) : null}
         </View>
       )}
     </View>
@@ -641,5 +985,143 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     paddingHorizontal: 8,
     paddingVertical: 7,
+  },
+  userBodyWrap: { gap: 8 },
+  imageStack: { gap: 8 },
+  imageCard: {
+    alignSelf: 'stretch',
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  imageFrameWrap: { alignSelf: 'stretch' },
+  imageStage: {
+    width: '100%',
+    backgroundColor: '#0A0D12',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  imageOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(10, 13, 18, 0.55)',
+  },
+  imageFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  imageCaption: {
+    color: colors.textSecondary,
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    flexShrink: 1,
+  },
+  imageZoomHint: {
+    color: colors.link,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  imageErrorRetryBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  imageRetryLabel: {
+    color: colors.link,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  imageErrorCard: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  imageLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  imageErrorText: {
+    color: '#F87171',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  lightboxBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(7, 10, 14, 0.96)',
+    paddingTop: 42,
+    paddingBottom: 24,
+  },
+  lightboxHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  lightboxTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+  },
+  lightboxActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  lightboxBtn: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  lightboxBtnText: {
+    color: colors.link,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  lightboxCloseBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  lightboxCloseText: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  lightboxScroll: {
+    flex: 1,
+  },
+  lightboxContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 12,
   },
 });

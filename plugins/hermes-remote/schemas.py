@@ -22,6 +22,21 @@ ALL = [
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
     {
+        'name': 'remote_pair_autostart',
+        'description': 'Aktifkan atau matikan auto-start Hermes Remote Bridge saat komputer dinyalakan.',
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'enabled': {
+                    'type': 'boolean',
+                    'description': 'True untuk mengaktifkan auto-start saat komputer menyala, False untuk mematikan.',
+                },
+            },
+            'required': ['enabled'],
+            'additionalProperties': False,
+        },
+    },
+    {
         'name': 'remote_pair_unpair',
         'description': 'Putuskan pairing: hentikan bridge dan hapus kredensial agar semua HP harus pair ulang.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},

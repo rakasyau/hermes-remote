@@ -10,10 +10,13 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
+import time
 import urllib.request
 
 BRIDGE_PORT = 8765
 ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _resolve_default_project():
@@ -21,8 +24,7 @@ def _resolve_default_project():
     if from_env:
         return os.path.abspath(os.path.expanduser(from_env))
 
-    here = os.path.dirname(os.path.abspath(__file__))
-    marker = os.path.join(here, '.project-path')
+    marker = os.path.join(HERE, '.project-path')
     if os.path.isfile(marker):
         try:
             with open(marker, encoding='utf-8') as fh:
@@ -32,11 +34,11 @@ def _resolve_default_project():
         except Exception:
             pass
 
-    repo_mobile = os.path.abspath(os.path.join(here, '..', '..', 'apps', 'mobile'))
+    repo_mobile = os.path.abspath(os.path.join(HERE, '..', '..', 'apps', 'mobile'))
     if os.path.isdir(repo_mobile):
         return repo_mobile
 
-    return os.path.join(os.path.expanduser('~'), 'hermes-remote', 'apps', 'mobile')
+    return ''
 
 
 PROJECT = _resolve_default_project()
@@ -83,15 +85,60 @@ def _resolve_node():
     found = shutil.which('node')
     if found and os.path.isfile(found):
         return found
+    home_tools = os.path.join(_hermes_home(), 'tools')
     if os.name == 'nt':
-        win_default = r'C:\Program Files\nodejs\node.exe'
-        if os.path.isfile(win_default):
-            return win_default
-        local_app = os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local')
-        for candidate in sorted(glob.glob(os.path.join(local_app, 'hermes', 'tools', 'node-*', 'node.exe')), reverse=True):
+        for candidate in (
+            r'C:\Program Files\nodejs\node.exe',
+            os.path.join(os.environ.get('ProgramFiles(x86)', ''), 'nodejs', 'node.exe'),
+        ):
+            if candidate and os.path.isfile(candidate):
+                return candidate
+        for candidate in sorted(glob.glob(os.path.join(home_tools, 'node-*', 'node.exe')), reverse=True):
+            if os.path.isfile(candidate):
+                return candidate
+    else:
+        for candidate in sorted(glob.glob(os.path.join(home_tools, 'node-*', 'bin', 'node')), reverse=True):
+            if os.path.isfile(candidate):
+                return candidate
+        for candidate in (
+            '/opt/homebrew/bin/node',
+            '/usr/local/bin/node',
+            '/usr/bin/node',
+            *sorted(glob.glob(os.path.expanduser('~/.nvm/versions/node/*/bin/node')), reverse=True),
+        ):
             if os.path.isfile(candidate):
                 return candidate
     return 'node'
+
+
+def _resolve_bridge_script(project=None):
+    """Return (script_path, workdir, node_flags) preferring standalone bundled bridge when no project dir exists."""
+    candidate_dir = (str(project or '') or PROJECT or '').strip()
+    if candidate_dir and os.path.isdir(candidate_dir):
+        ts_script = os.path.join(candidate_dir, 'scripts', 'lan-bridge.mts')
+        if os.path.isfile(ts_script):
+            return ts_script, candidate_dir, ['--no-warnings', '--experimental-strip-types']
+
+    bundled = os.path.join(HERE, 'bridge', 'lan-bridge.mjs')
+    if os.path.isfile(bundled):
+        return bundled, os.path.dirname(bundled), ['--no-warnings']
+
+    fallback_ts = os.path.abspath(os.path.join(HERE, '..', '..', 'apps', 'mobile', 'scripts', 'lan-bridge.mts'))
+    if os.path.isfile(fallback_ts):
+        return fallback_ts, os.path.dirname(os.path.dirname(fallback_ts)), ['--no-warnings', '--experimental-strip-types']
+
+    return bundled, os.path.dirname(bundled), ['--no-warnings']
+
+
+def _autostart_installed():
+    if os.name == 'nt':
+        app_data = os.environ.get('APPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming')
+        return os.path.isfile(
+            os.path.join(app_data, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Hermes_Remote_Bridge.vbs')
+        )
+    if sys.platform == 'darwin':
+        return os.path.isfile(os.path.expanduser('~/Library/LaunchAgents/dev.hermes.remote.bridge.plist'))
+    return os.path.isfile(os.path.expanduser('~/.config/systemd/user/hermes-remote-bridge.service'))
 
 
 def _detect_local_ip():
@@ -206,6 +253,7 @@ def _pair_details():
         'directCode': direct,
         'urls': health.get('urls') or [],
         'hermesActive': bool(health.get('hermesActive', False)),
+        'autostartInstalled': _autostart_installed(),
     }
 
 
@@ -217,12 +265,16 @@ def remote_pair_status(args=None, **kwargs):
     try:
         health = _http_json('/health')
         state = _load_state()
+        script_path, _workdir, _flags = _resolve_bridge_script(kwargs.get('project'))
         return _ok(
             bridgeRunning=bool(health and health.get('service') == 'hermes-remote-bridge'),
             hermesActive=bool(health and health.get('hermesActive')),
             hostId=state.get('hostId', ''),
             port=BRIDGE_PORT,
             project=PROJECT,
+            bridgeScript=script_path,
+            bundledBridge=script_path.endswith('.mjs'),
+            autostartInstalled=_autostart_installed(),
         )
     except Exception as exc:
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
@@ -231,6 +283,13 @@ def remote_pair_status(args=None, **kwargs):
 def remote_pair_info(args=None, **kwargs):
     try:
         health = _http_json('/health')
+        auto_start = True if not isinstance(args, dict) else bool(args.get('autoStart', True))
+        if not health and auto_start:
+            started = json.loads(remote_pair_start({}, **kwargs))
+            if started.get('success'):
+                started['warning'] = '' if started.get('hermesActive') else 'Hermes gateway belum aktif di host'
+                return json.dumps(started, ensure_ascii=False)
+            health = _http_json('/health')
         if not health:
             return json.dumps({
                 'success': False,
@@ -245,18 +304,12 @@ def remote_pair_info(args=None, **kwargs):
 
 def remote_pair_start(args=None, **kwargs):
     try:
-        status = json.loads(remote_pair_status({}))
+        status = json.loads(remote_pair_status({}, **kwargs))
         if status.get('bridgeRunning'):
             details = _pair_details()
             details.update({'started': False, 'alreadyRunning': True})
             return _ok(**details)
-        project = kwargs.get('project') or PROJECT
-        if not os.path.isdir(project):
-            return json.dumps({
-                'success': False,
-                'error': 'Folder aplikasi tidak ditemukan: %s' % project,
-            }, ensure_ascii=False)
-        script_path = os.path.join(project, 'scripts', 'lan-bridge.mts')
+        script_path, workdir, flags = _resolve_bridge_script(kwargs.get('project'))
         if not os.path.isfile(script_path):
             return json.dumps({
                 'success': False,
@@ -267,25 +320,32 @@ def remote_pair_start(args=None, **kwargs):
                 os.remove(_stop_marker_path())
         except Exception:
             pass
-        flags = (
+        env = dict(os.environ)
+        env['HERMES_HOME'] = _hermes_home()
+        raw_flags = (
             getattr(subprocess, 'DETACHED_PROCESS', 0)
             | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
             | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         )
-        command = [_resolve_node(), '--no-warnings', '--experimental-strip-types', script_path, '--supervised', '--port', str(BRIDGE_PORT)]
-        subprocess.Popen(
-            command, cwd=project,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=flags if os.name == 'nt' else 0,
-            start_new_session=os.name != 'nt',
-        )
+        command = [_resolve_node(), *flags, script_path, '--supervised', '--port', str(BRIDGE_PORT)]
+        try:
+            subprocess.Popen(
+                command, cwd=workdir, env=env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=raw_flags if os.name == 'nt' else 0,
+                start_new_session=os.name != 'nt',
+            )
+        except FileNotFoundError:
+            return json.dumps({
+                'success': False,
+                'error': 'Node.js >= 20 tidak ditemukan di PATH. Pasang Node.js lalu jalankan `hermes remote pair` lagi.',
+            }, ensure_ascii=False)
         for _ in range(20):
             health = _http_json('/health', timeout=1.0)
             if health and health.get('service') == 'hermes-remote-bridge':
                 details = _pair_details()
                 details.update({'started': True, 'alreadyRunning': False})
                 return _ok(**details)
-            import time
             time.sleep(0.5)
         return json.dumps({
             'success': False,
@@ -349,6 +409,47 @@ def remote_pair_stop(args=None, **kwargs):
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
 
 
+def remote_pair_autostart(args=None, **kwargs):
+    """Enable or disable OS login auto-start for the supervised host bridge."""
+    try:
+        enabled = True if not isinstance(args, dict) else bool(args.get('enabled', True))
+        script_path, workdir, flags = _resolve_bridge_script(kwargs.get('project'))
+        if not os.path.isfile(script_path):
+            return json.dumps({
+                'success': False,
+                'error': 'Script bridge tidak ditemukan: %s' % script_path,
+            }, ensure_ascii=False)
+        env = dict(os.environ)
+        env['HERMES_HOME'] = _hermes_home()
+        flag = '--install-startup' if enabled else '--uninstall-startup'
+        try:
+            proc = subprocess.run(
+                [_resolve_node(), *flags, script_path, flag, '--port', str(BRIDGE_PORT)],
+                cwd=workdir,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                timeout=25,
+            )
+        except FileNotFoundError:
+            return json.dumps({
+                'success': False,
+                'error': 'Node.js >= 20 tidak ditemukan di PATH.',
+            }, ensure_ascii=False)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or '').strip() or ('exit code %d' % proc.returncode)
+            return json.dumps({'success': False, 'error': err}, ensure_ascii=False)
+        return _ok(
+            enabled=enabled,
+            autostartInstalled=_autostart_installed(),
+            output=(proc.stdout or '').strip(),
+        )
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
 def remote_pair_unpair(args=None, **kwargs):
     """Stop the bridge and delete its credentials so paired phones lose access."""
     try:
@@ -361,7 +462,7 @@ def remote_pair_unpair(args=None, **kwargs):
         return _ok(
             stopped=bool(stopped.get('stopped')),
             credentialsRemoved=removed,
-            note='HP perlu di-pair ulang. Auto-start masih terpasang jika belum dihapus dengan `npm run bridge:remove-autostart`.',
+            note='HP perlu di-pair ulang. Matikan auto-start jika perlu dengan `hermes remote autostart off`.',
         )
     except Exception as exc:
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
@@ -372,8 +473,32 @@ HANDLERS = {
     'remote_pair_info': remote_pair_info,
     'remote_pair_start': remote_pair_start,
     'remote_pair_stop': remote_pair_stop,
+    'remote_pair_autostart': remote_pair_autostart,
     'remote_pair_unpair': remote_pair_unpair,
 }
+
+
+def terminal_pair_banner():
+    '''Return ASCII QR and pairing banner from the bridge CLI if available.'''
+    try:
+        script_path, workdir, flags = _resolve_bridge_script()
+        if not os.path.isfile(script_path):
+            return ''
+        env = dict(os.environ)
+        env['HERMES_HOME'] = _hermes_home()
+        proc = subprocess.run(
+            [_resolve_node(), *flags, script_path, '--print-pair', '--port', str(BRIDGE_PORT)],
+            cwd=workdir,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=10,
+        )
+        return (proc.stdout or '').strip() if proc.returncode == 0 else ''
+    except Exception:
+        return ''
 
 
 def qr_svg():

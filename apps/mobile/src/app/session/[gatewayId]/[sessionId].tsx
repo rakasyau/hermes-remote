@@ -13,6 +13,8 @@ import { HermesStatusBar } from '../../../components/hermes';
 import { Button, Card } from '../../../components/ui';
 import { composePromptText, submitAttachments, type UploadedAttachment } from '../../../lib/hermes/attachments';
 import { useGateways } from '../../../lib/hermes/context';
+import { getToken } from '../../../lib/hermes/gateways';
+import type { MediaConnectionInfo } from '../../../lib/hermes/media';
 import { newId, type RpcFrame, RpcSocket } from '../../../lib/hermes/rpc';
 import type { ReasoningEffort } from '../../../lib/hermes/sessionModel';
 import {
@@ -24,6 +26,8 @@ import {
 } from '../../../lib/hermes/sessions';
 import type { ChatMessage, PendingPrompt } from '../../../lib/hermes/types';
 import { useI18n } from '../../../lib/i18n';
+import { TranscriptMediaProvider } from '../../../lib/mediaContext';
+import { distanceFromBottom, shouldShowScrollToBottom } from '../../../lib/scrollBottom';
 import { KeyboardShiftView, useKeyboardInset } from '../../../lib/useKeyboardInset';
 import { theme } from '../../../theme';
 
@@ -110,6 +114,29 @@ export default function ChatScreen() {
   const { keyboardVisible, keyboardHeight } = useKeyboardInset();
   const { connect, getConnection, gateways } = useGateways();
   const gateway = gateways.find((g) => g.id === gatewayId);
+  const gwBaseUrl = gateway?.baseUrl;
+  const gwAuthMode = gateway?.authMode;
+  const [gatewayToken, setGatewayToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!gatewayId) return;
+    getToken(gatewayId)
+      .then((tok) => {
+        if (alive) setGatewayToken(tok);
+      })
+      .catch(() => {
+        if (alive) setGatewayToken(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [gatewayId]);
+
+  const mediaConn = useMemo<MediaConnectionInfo | null>(() => {
+    if (!gwBaseUrl) return null;
+    return { baseUrl: gwBaseUrl, authMode: gwAuthMode, token: gatewayToken };
+  }, [gwBaseUrl, gwAuthMode, gatewayToken]);
   const profileRef = useRef<string | undefined>(undefined);
   useEffect(() => { profileRef.current = gateway?.profile; }, [gateway?.profile]);
 
@@ -136,12 +163,22 @@ export default function ChatScreen() {
   const [renameDraft, setRenameDraft] = useState('');
   const [menuBusy, setMenuBusy] = useState(false);
   const [menuError, setMenuError] = useState('');
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const generationRef = useRef<number>(0);
   const revisionRef = useRef<number>(0);
   const disposedRef = useRef(false);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const scrollOffsetRef = useRef(0);
+  const layoutHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const stickToBottomRef = useRef(true);
+  const userDraggingRef = useRef(false);
+  const jumpingRef = useRef(false);
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messagesLenRef = useRef(0);
 
   const choiceLabels: Record<string, string> = {
     once: tx('Sekali', 'Once'),
@@ -157,8 +194,74 @@ export default function ChatScreen() {
     secret: tx('Nilai rahasia', 'Secret value'),
   };
 
+  const syncScrollMetrics = useCallback((countOverride?: number) => {
+    const count = countOverride ?? messagesLenRef.current;
+    const shouldShow = shouldShowScrollToBottom({
+      contentHeight: contentHeightRef.current,
+      layoutHeight: layoutHeightRef.current,
+      offsetY: scrollOffsetRef.current,
+      messageCount: count,
+    });
+    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow));
+    if (!shouldShow) {
+      setHasUnseenBelow((prev) => (prev ? false : prev));
+      if (!userDraggingRef.current) {
+        stickToBottomRef.current = true;
+      }
+    }
+  }, []);
+
   useEffect(() => {
-    if (!keyboardVisible) return;
+    messagesLenRef.current = messages.length;
+    syncScrollMetrics(messages.length);
+  }, [messages.length, syncScrollMetrics]);
+
+  useEffect(() => {
+    return () => {
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    };
+  }, []);
+
+  const scrollToBottom = useCallback((animated = true) => {
+    const list = listRef.current;
+    if (!list) return;
+    stickToBottomRef.current = true;
+    jumpingRef.current = true;
+    userDraggingRef.current = false;
+    setShowScrollBottom(false);
+    setHasUnseenBelow(false);
+
+    const dist = distanceFromBottom(
+      contentHeightRef.current,
+      layoutHeightRef.current,
+      scrollOffsetRef.current,
+    );
+    const useAnim = animated && dist < 1800;
+    const count = messagesLenRef.current;
+    if (count > 0) {
+      try {
+        list.scrollToIndex({ index: count - 1, viewPosition: 1, animated: useAnim });
+      } catch {
+        // Virtualized item not measured yet; scrollToEnd + onScrollToIndexFailed + settle timers handle it
+      }
+    }
+    list.scrollToEnd({ animated: useAnim });
+
+    if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    jumpTimerRef.current = setTimeout(() => {
+      listRef.current?.scrollToEnd({ animated: false });
+      jumpTimerRef.current = setTimeout(() => {
+        jumpingRef.current = false;
+        if (stickToBottomRef.current) {
+          listRef.current?.scrollToEnd({ animated: false });
+        }
+        syncScrollMetrics();
+      }, 140);
+    }, useAnim ? 260 : 80);
+  }, [syncScrollMetrics]);
+
+  useEffect(() => {
+    if (!keyboardVisible || !stickToBottomRef.current) return;
     const id = requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
     return () => cancelAnimationFrame(id);
   }, [keyboardVisible]);
@@ -179,8 +282,8 @@ export default function ChatScreen() {
 
   const append = useCallback((message: ChatMessage) => {
     setMessages((current) => [...current, message]);
-    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-  }, []);
+    requestAnimationFrame(() => scrollToBottom(true));
+  }, [scrollToBottom]);
 
   const handleFrame = useCallback((frame: RpcFrame, targetSid: string) => {
     const en = langRef.current === 'en';
@@ -208,7 +311,11 @@ export default function ChatScreen() {
           if (current.some((m) => m.streaming)) return current;
           return [...current, { key: `a-${newId()}`, role: 'assistant', text: '', streaming: true }];
         });
-        requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+        if (stickToBottomRef.current) {
+          requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+        } else {
+          setHasUnseenBelow(true);
+        }
       } else if (type === 'thinking.delta' || type === 'agent.step' || type === 'tool.generating') {
         setBusy(true);
         setStatus(en ? 'Hermes is thinking…' : 'Hermes sedang berpikir…');
@@ -230,6 +337,7 @@ export default function ChatScreen() {
           copy[index] = { ...copy[index], text: copy[index].text + chunk };
           return copy;
         });
+        if (!stickToBottomRef.current) setHasUnseenBelow(true);
       } else if (type === 'message.interim') {
         if (typeof payload.text === 'string' && payload.text) {
           const clean = sanitizeTerminalText(payload.text);
@@ -244,6 +352,7 @@ export default function ChatScreen() {
             copy[index] = { ...prev, text: prev.text ? `${prev.text}\n${clean}` : clean };
             return copy;
           });
+          if (!stickToBottomRef.current) setHasUnseenBelow(true);
         }
       } else if (type === 'tool.start') {
         const meta = toolMetaFromEvent('tool.start', payload);
@@ -253,7 +362,11 @@ export default function ChatScreen() {
           ...current.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
           { key: toolKey, role: 'tool', text: '', tool: meta },
         ]);
-        requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+        if (stickToBottomRef.current) {
+          requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+        } else {
+          setHasUnseenBelow(true);
+        }
       } else if (type === 'tool.complete') {
         const meta = toolMetaFromEvent('tool.complete', payload);
         if (!meta) return;
@@ -282,7 +395,10 @@ export default function ChatScreen() {
             const copy = [...current];
             const last = copy[lastIndex];
             const rawFallback = !payload.response_reused && typeof payload.text === 'string' ? payload.text : '';
-            const cleanText = sanitizeTerminalText(last.text) || sanitizeTerminalText(rawFallback);
+            const useTransformed = Boolean(payload.response_transformed && typeof payload.text === 'string' && payload.text.trim());
+            const cleanText = useTransformed
+              ? sanitizeTerminalText(payload.text)
+              : (sanitizeTerminalText(last.text) || sanitizeTerminalText(rawFallback));
             copy[lastIndex] = { ...last, text: cleanText, streaming: false };
             return copy;
           }
@@ -292,6 +408,7 @@ export default function ChatScreen() {
           }
           return current;
         });
+        if (!stickToBottomRef.current) setHasUnseenBelow(true);
       } else if (type === 'session.title') {
         const nextTitle = typeof payload.title === 'string' ? payload.title : typeof payload.text === 'string' ? payload.text : '';
         if (nextTitle.trim()) setTitle(nextTitle.trim());
@@ -396,6 +513,9 @@ export default function ChatScreen() {
       setReasoning(parseReasoning(snapshot?.info?.reasoning_effort ?? snapshot?.reasoning_effort));
 
       const sourceRows = Array.isArray(snapshot?.display_messages) ? snapshot.display_messages : (snapshot?.messages || []);
+      stickToBottomRef.current = true;
+      setShowScrollBottom(false);
+      setHasUnseenBelow(false);
       setMessages(normalizeHistoryRows(sourceRows));
 
       const running = Boolean(snapshot?.running);
@@ -427,7 +547,7 @@ export default function ChatScreen() {
         .filter((item: PendingPrompt) => !hydratedPrompts.some((p) => p.key === item.key));
       setPending([...hydratedPrompts, ...hydratedRequests]);
 
-      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+      requestAnimationFrame(() => scrollToBottom(false));
       return socket;
     } catch (e) {
       if (!disposedRef.current) {
@@ -437,7 +557,7 @@ export default function ChatScreen() {
     } finally {
       if (!disposedRef.current) setReconnecting(false);
     }
-  }, [gatewayId, sid, connect, getConnection, handleFrame, adoptGeneration, adoptRevision]);
+  }, [gatewayId, sid, connect, getConnection, handleFrame, adoptGeneration, adoptRevision, scrollToBottom]);
 
   useEffect(() => {
     disposedRef.current = false;
@@ -481,14 +601,23 @@ export default function ChatScreen() {
     }
 
     const attachmentTags = attachments
+      .filter((a) => a.kind !== 'image' || !a.path)
       .map((a) => (
         a.kind === 'image'
           ? `[${tx('gambar', 'image')}: ${a.name}]`
           : `[${tx('berkas', 'file')}: ${a.name}]`
       ))
       .join('\n');
+    const localImages = attachments
+      .filter((a) => a.kind === 'image' && Boolean(a.path))
+      .map((a) => a.path as string);
     const localText = [trimmed, attachmentTags].filter(Boolean).join('\n\n');
-    append({ key: `u-${newId()}`, role: 'user', text: localText });
+    append({
+      key: `u-${newId()}`,
+      role: 'user',
+      text: localText,
+      ...(localImages.length ? { images: localImages } : {}),
+    });
 
     const wireText = composePromptText(trimmed, attachments);
     const wireImages = submitAttachments(attachments);
@@ -681,35 +810,130 @@ export default function ChatScreen() {
           </View>
         ) : null}
 
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={(item) => item.key}
-          renderItem={renderItem}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[styles.list, messages.length === 0 && styles.listEmpty]}
-          ListHeaderComponent={(
-            <>
-              <HermesStatusBar cells={[
-                { label: tx('sesi', 'session'), value: sid.slice(-8) },
-                { label: tx('pesan', 'msgs'), value: String(messages.length) },
-                { label: tx('penalaran', 'reasoning'), value: reasoning || undefined },
-                { label: 'gen', value: generation ? String(generation) : undefined },
-              ]} />
-              {status ? <Text style={styles.status}>{status}</Text> : null}
-            </>
-          )}
-          ListEmptyComponent={!reconnecting ? (
-            <View style={styles.emptyChat}>
-              <Text style={styles.emptyChatTitle}>
-                {tx('Mulai percakapan dengan Hermes', 'Start a conversation with Hermes')}
-              </Text>
-              <Text style={styles.emptyChatSub} numberOfLines={2}>
-                {[cwd, model].filter(Boolean).join(' · ') || tx('Tulis pesan atau /help untuk perintah.', 'Write a message or /help for commands.')}
-              </Text>
+        <View style={styles.listArea}>
+          <TranscriptMediaProvider value={mediaConn}>
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(item) => item.key}
+              renderItem={renderItem}
+              keyboardShouldPersistTaps="handled"
+              scrollEventThrottle={16}
+              onLayout={(e) => {
+                layoutHeightRef.current = e.nativeEvent.layout.height;
+                if (stickToBottomRef.current && !userDraggingRef.current && messagesLenRef.current > 0) {
+                  listRef.current?.scrollToEnd({ animated: false });
+                } else {
+                  syncScrollMetrics();
+                }
+              }}
+              onContentSizeChange={(_w, h) => {
+                contentHeightRef.current = h;
+                if ((jumpingRef.current || stickToBottomRef.current) && !userDraggingRef.current && messagesLenRef.current > 0) {
+                  listRef.current?.scrollToEnd({ animated: false });
+                } else {
+                  syncScrollMetrics();
+                }
+              }}
+              onScrollBeginDrag={() => {
+                userDraggingRef.current = true;
+                jumpingRef.current = false;
+                if (jumpTimerRef.current) {
+                  clearTimeout(jumpTimerRef.current);
+                  jumpTimerRef.current = null;
+                }
+              }}
+              onScrollEndDrag={() => {
+                userDraggingRef.current = false;
+                syncScrollMetrics();
+              }}
+              onMomentumScrollEnd={() => {
+                userDraggingRef.current = false;
+                syncScrollMetrics();
+              }}
+              onScroll={(e) => {
+                const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+                const prevOffset = scrollOffsetRef.current;
+                scrollOffsetRef.current = contentOffset.y;
+                layoutHeightRef.current = layoutMeasurement.height;
+                contentHeightRef.current = contentSize.height;
+                const shouldShow = shouldShowScrollToBottom({
+                  contentHeight: contentSize.height,
+                  layoutHeight: layoutMeasurement.height,
+                  offsetY: contentOffset.y,
+                  messageCount: messagesLenRef.current,
+                });
+                if (!jumpingRef.current) {
+                  if (shouldShow && (userDraggingRef.current || contentOffset.y < prevOffset - 2)) {
+                    stickToBottomRef.current = false;
+                  } else if (!shouldShow) {
+                    stickToBottomRef.current = true;
+                  }
+                }
+                setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow));
+                if (!shouldShow) {
+                  setHasUnseenBelow((prev) => (prev ? false : prev));
+                }
+              }}
+              onScrollToIndexFailed={(info) => {
+                const approx = Math.max(0, info.averageItemLength * info.index);
+                listRef.current?.scrollToOffset({ offset: approx, animated: false });
+                setTimeout(() => {
+                  listRef.current?.scrollToEnd({ animated: false });
+                }, 60);
+              }}
+              contentContainerStyle={[styles.list, messages.length === 0 && styles.listEmpty]}
+              ListHeaderComponent={(
+                <>
+                  <HermesStatusBar cells={[
+                    { label: tx('sesi', 'session'), value: sid.slice(-8) },
+                    { label: tx('pesan', 'msgs'), value: String(messages.length) },
+                    { label: tx('penalaran', 'reasoning'), value: reasoning || undefined },
+                    { label: 'gen', value: generation ? String(generation) : undefined },
+                  ]} />
+                  {status ? <Text style={styles.status}>{status}</Text> : null}
+                </>
+              )}
+              ListEmptyComponent={!reconnecting ? (
+                <View style={styles.emptyChat}>
+                  <Text style={styles.emptyChatTitle}>
+                    {tx('Mulai percakapan dengan Hermes', 'Start a conversation with Hermes')}
+                  </Text>
+                  <Text style={styles.emptyChatSub} numberOfLines={2}>
+                    {[cwd, model].filter(Boolean).join(' · ') || tx('Tulis pesan atau /help untuk perintah.', 'Write a message or /help for commands.')}
+                  </Text>
+                </View>
+              ) : undefined}
+            />
+          </TranscriptMediaProvider>
+
+          {showScrollBottom ? (
+            <View style={styles.scrollBottomWrap} pointerEvents="box-none">
+              <Pressable
+                onPress={() => scrollToBottom(true)}
+                accessibilityRole="button"
+                accessibilityLabel={tx('Ke paling bawah percakapan', 'Scroll to bottom of conversation')}
+                testID="scroll-to-bottom-button"
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.scrollBottomBtn,
+                  hasUnseenBelow && styles.scrollBottomBtnActive,
+                  pressed && styles.scrollBottomBtnPressed,
+                ]}
+              >
+                {hasUnseenBelow ? <View style={styles.scrollBottomDot} /> : null}
+                <Ionicons
+                  name="arrow-down"
+                  size={15}
+                  color={hasUnseenBelow ? theme.accent : theme.text}
+                />
+                <Text style={[styles.scrollBottomText, hasUnseenBelow && styles.scrollBottomTextActive]}>
+                  {hasUnseenBelow ? tx('Pesan baru', 'New messages') : tx('Ke bawah', 'Bottom')}
+                </Text>
+              </Pressable>
             </View>
-          ) : undefined}
-        />
+          ) : null}
+        </View>
 
         {pending.map((item) => {
           const typedValue = promptInput[item.key] ?? '';
@@ -975,6 +1199,7 @@ export default function ChatScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
   keyboard: { flex: 1 },
+  listArea: { flex: 1, position: 'relative' },
   headerBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   reconnectBar: {
     flexDirection: 'row',
@@ -987,8 +1212,53 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
   },
   reconnectText: { color: theme.danger, fontSize: 12, fontWeight: '700' },
-  list: { padding: 14, paddingBottom: 8 },
+  list: { padding: 14, paddingBottom: 24 },
   listEmpty: { flexGrow: 1 },
+  scrollBottomWrap: {
+    position: 'absolute',
+    right: 16,
+    bottom: 12,
+    left: 16,
+    alignItems: 'center',
+  },
+  scrollBottomBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.borderStrong,
+    backgroundColor: 'rgba(17, 21, 27, 0.94)',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.35,
+    shadowRadius: 6,
+  },
+  scrollBottomBtnActive: {
+    borderColor: theme.accent,
+    backgroundColor: theme.accentSoft,
+  },
+  scrollBottomBtnPressed: {
+    opacity: 0.85,
+  },
+  scrollBottomDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: theme.accent,
+  },
+  scrollBottomText: {
+    color: theme.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  scrollBottomTextActive: {
+    color: theme.accent,
+  },
   status: { color: theme.accent, fontSize: 11, marginTop: 8, marginBottom: 4, textAlign: 'center' },
   emptyChat: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 48, paddingHorizontal: 24, gap: 6 },
   emptyChatTitle: { color: theme.text, fontSize: 15, fontWeight: '600', textAlign: 'center' },

@@ -50,6 +50,7 @@ export type ToolMeta = {
   args?: Record<string, unknown>;
   status?: 'running' | 'ok' | 'error';
   durationS?: number;
+  images?: string[];
 };
 
 export type ChatMessage = {
@@ -58,6 +59,7 @@ export type ChatMessage = {
   text: string;
   streaming?: boolean;
   tool?: ToolMeta;
+  images?: string[];
 };
 
 /**

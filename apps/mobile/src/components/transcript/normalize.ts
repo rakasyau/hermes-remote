@@ -1,4 +1,5 @@
 import { sanitizeTerminalText } from './ansi';
+import { dedupeImages, extractToolImages, isRenderableImageRef } from '../../lib/hermes/media';
 import type { ChatMessage } from '../../lib/hermes/types';
 
 export type ToolStatus = 'running' | 'ok' | 'error';
@@ -17,6 +18,8 @@ export type ToolMeta = {
   status?: ToolStatus;
   /** Wall-clock runtime of the call, in seconds. */
   durationS?: number;
+  /** Image refs (URLs, data URIs, or host paths) returned by the tool call. */
+  images?: string[];
 };
 
 /**
@@ -30,11 +33,46 @@ export type TranscriptItem = ChatMessage & {
   tool?: ToolMeta;
   /** Display-only metadata the gateway stamps (model switch, skill invocation…). */
   displayKind?: string;
+  /** Renderable image refs carried alongside this row. */
+  images?: string[];
 };
 
 const ROLES = new Set(['user', 'assistant', 'tool', 'system']);
 
 const IMAGE_PLACEHOLDER = '[gambar]';
+
+function extractImageRef(part: Record<string, any>): string | null {
+  const kind = String(part.type || '');
+  if (kind !== 'image_url' && kind !== 'input_image' && kind !== 'image') return null;
+  const raw = part.image_url;
+  const candidate = typeof raw === 'object' && raw
+    ? String(raw.url || '')
+    : String(raw || part.image || part.url || '');
+  const trimmed = candidate.trim();
+  return trimmed && isRenderableImageRef(trimmed) ? trimmed : null;
+}
+
+/** Collect image refs carried on structured content parts. */
+export function extractContentImages(content: unknown): string[] {
+  if (!content) return [];
+  const out: string[] = [];
+  const inspect = (part: unknown) => {
+    if (!part || typeof part !== 'object') return;
+    const record = part as Record<string, any>;
+    const ref = extractImageRef(record);
+    if (ref) out.push(ref);
+  };
+  if (Array.isArray(content)) {
+    for (const part of content) inspect(part);
+  } else if (typeof content === 'object') {
+    inspect(content);
+    const inner = (content as Record<string, any>).content;
+    if (Array.isArray(inner)) {
+      for (const part of inner) inspect(part);
+    }
+  }
+  return dedupeImages(out);
+}
 
 /** Flatten one structured content part list into display text. */
 export function contentToText(content: unknown): string {
@@ -88,12 +126,18 @@ function toolFromRow(row: Record<string, any>): ToolMeta {
   const label = labels.find((entry: any) => entry && typeof entry.text === 'string' && entry.text.trim());
   const name = String(label?.text || row.name || 'tool').trim();
   const detail = sanitizeTerminalText(contentToText(row.content ?? row.result));
+  const args = row.args && typeof row.args === 'object' ? row.args : undefined;
+  const images = dedupeImages([
+    ...extractContentImages(row.content ?? row.result),
+    ...extractToolImages({ name, detail, args }),
+  ]);
   return {
     name,
     context: typeof row.context === 'string' && row.context.trim() ? row.context.trim() : argPreview(row.args),
     detail: detail || undefined,
-    args: row.args && typeof row.args === 'object' ? row.args : undefined,
+    args,
     status: 'ok',
+    ...(images.length ? { images } : {}),
   };
 }
 
@@ -129,9 +173,14 @@ export function normalizeHistoryRow(
     return { key, role: 'tool', text, tool, displayKind: record.display_kind ?? undefined };
   }
 
-  const raw = contentToText(record.text ?? record.content);
+  const rawContent = record.text ?? record.content;
+  const raw = contentToText(rawContent);
   const text = sanitizeTerminalText(raw);
-  if (!text.trim()) return null;
+  const images = dedupeImages([
+    ...extractContentImages(record.content),
+    ...(Array.isArray(record.images) ? record.images.map(String) : []),
+  ]);
+  if (!text.trim() && images.length === 0) return null;
 
   return {
     key,
@@ -139,6 +188,7 @@ export function normalizeHistoryRow(
     text,
     ...(options.streaming ? { streaming: true } : {}),
     displayKind: record.display_kind ?? undefined,
+    ...(images.length ? { images } : {}),
   };
 }
 
@@ -175,6 +225,10 @@ export function toolMetaFromEvent(type: string, payload: any): ToolMeta | null {
   const detail = sanitizeTerminalText(
     String(data.result_text || (typeof data.result === 'string' ? data.result : '') || errorText || ''),
   );
+  const images = dedupeImages([
+    ...extractContentImages(data.result),
+    ...extractToolImages({ name, detail, args: data.args }),
+  ]);
   return {
     name,
     context,
@@ -183,5 +237,6 @@ export function toolMetaFromEvent(type: string, payload: any): ToolMeta | null {
     args: data.args,
     status: errorText ? 'error' : 'ok',
     durationS: typeof data.duration_s === 'number' ? data.duration_s : undefined,
+    ...(images.length ? { images } : {}),
   };
 }

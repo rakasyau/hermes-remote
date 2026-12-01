@@ -11,7 +11,7 @@ import json
 import os
 import sys
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Body
 from fastapi.responses import Response
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +51,12 @@ def start():
 @router.post('/stop')
 def stop():
     return json.loads(tools.remote_pair_stop({}))
+
+
+@router.post('/autostart')
+def autostart(payload: dict = Body(default={})):
+    enabled = bool(payload.get('enabled', True)) if isinstance(payload, dict) else True
+    return json.loads(tools.remote_pair_autostart({'enabled': enabled}))
 
 
 @router.post('/unpair')

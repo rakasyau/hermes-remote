@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { AppUpdateProvider } from '../components/AppUpdateProvider';
 import { GatewayProvider } from '../lib/hermes/context';
 import { LanguageProvider, useI18n } from '../lib/i18n';
 import { theme } from '../theme';
@@ -35,8 +36,10 @@ export default function RootLayout() {
   return (
     <LanguageProvider>
       <GatewayProvider>
-        <StatusBar style="light" />
-        <RootStack />
+        <AppUpdateProvider>
+          <StatusBar style="light" />
+          <RootStack />
+        </AppUpdateProvider>
       </GatewayProvider>
     </LanguageProvider>
   );

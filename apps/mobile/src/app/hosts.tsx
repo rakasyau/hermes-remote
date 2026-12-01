@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -14,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppUpdate } from '../components/AppUpdateProvider';
 import { Button, Card, Pill } from '../components/ui';
 import {
   connectRemote,
@@ -78,6 +80,14 @@ export default function GatewaysScreen({
 } = {}) {
   const { tx, lang } = useI18n();
   const { gateways, statuses, refreshStatuses, addGateway, removeGateway, connect, selectGateway, error, clearError } = useGateways();
+  const {
+    installedVersion,
+    checking: updateChecking,
+    release: updateRelease,
+    statusMessage: updateStatus,
+    checkNow,
+    openPrompt,
+  } = useAppUpdate();
   const [modal, setModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -358,15 +368,17 @@ export default function GatewaysScreen({
 
       <View style={styles.setupBox}>
         <Text style={styles.setupTitle}>
-          {tx('Lihat kode pairing di komputer:', 'View the pairing code on your computer:')}
+          {tx('Pasang plugin lalu lihat kode pairing di komputer:', 'Install the plugin and view the pairing code on your computer:')}
         </Text>
         <View style={styles.codeBlock}>
-          <Text style={styles.codeText} selectable>hermes remote pair</Text>
+          <Text style={styles.codeText} selectable>
+            {'hermes plugins install rakasyau/hermes-remote/plugins/hermes-remote --enable\nhermes remote pair'}
+          </Text>
         </View>
         <Text style={styles.setupNote}>
           {tx(
-            'Cukup pair sekali — bridge aktif otomatis setiap kali komputer dinyalakan.',
-            'Pair once — the bridge starts automatically whenever your computer turns on.',
+            'Tanpa clone repo. Cukup pair sekali — bridge aktif otomatis setiap kali komputer dinyalakan.',
+            'No repo clone needed. Pair once — the bridge starts automatically on PC boot.',
           )}
         </Text>
       </View>
@@ -475,6 +487,47 @@ export default function GatewaysScreen({
     </>
   );
 
+  const renderUpdateFooter = () => (
+    <View style={styles.updateFooter}>
+      <View style={styles.updateFooterRow}>
+        <Text style={styles.updateVersionText}>{`Hermes Remote v${installedVersion}`}</Text>
+        <Pressable
+          onPress={() => {
+            if (updateRelease?.hasUpdate) {
+              openPrompt();
+            } else {
+              checkNow(true).catch(() => {});
+            }
+          }}
+          disabled={updateChecking}
+          accessibilityRole="button"
+          accessibilityLabel={
+            updateRelease?.hasUpdate
+              ? tx(`Perbarui ke v${updateRelease.latestVersion}`, `Update to v${updateRelease.latestVersion}`)
+              : tx('Cek pembaruan aplikasi', 'Check for app update')
+          }
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.updateCheckBtn,
+            updateRelease?.hasUpdate && styles.updateCheckBtnActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          {updateChecking ? (
+            <ActivityIndicator size="small" color={theme.accent} />
+          ) : (
+            <Text style={[styles.updateCheckText, updateRelease?.hasUpdate && styles.updateCheckTextActive]}>
+              {updateRelease?.hasUpdate
+                ? tx(`Update v${updateRelease.latestVersion}`, `Update v${updateRelease.latestVersion}`)
+                : tx('Cek pembaruan', 'Check update')}
+            </Text>
+          )}
+        </Pressable>
+      </View>
+      {updateStatus ? <Text style={styles.updateStatusText}>{updateStatus}</Text> : null}
+    </View>
+  );
+
   // Zero-host first-run view: focused pairing workspace with clear hierarchy and keyboard lift.
   if (gateways.length === 0 && !embedded) {
     return (
@@ -483,9 +536,13 @@ export default function GatewaysScreen({
           <View style={styles.onboardingHeader}>
             <View style={styles.brandGroup}>
               <View style={styles.brandIcon}>
-                <Ionicons name="terminal-outline" size={16} color={theme.accent} />
+                <Image
+                  source={require('../../assets/splash-icon.png')}
+                  style={styles.brandLogoImg}
+                  resizeMode="contain"
+                />
               </View>
-              <Text style={styles.brandName}>Hermes</Text>
+              <Text style={styles.brandName}>Hermes Remote</Text>
             </View>
             <LanguageSwitch />
           </View>
@@ -505,6 +562,7 @@ export default function GatewaysScreen({
                 )}
               </Text>
               {renderPairingControls()}
+              {renderUpdateFooter()}
             </View>
           </ScrollView>
         </KeyboardShiftView>
@@ -642,6 +700,7 @@ export default function GatewaysScreen({
             </Card>
           );
         })}
+        {renderUpdateFooter()}
       </ScrollView>
 
       <Modal visible={modal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setModal(false)}>
@@ -692,14 +751,18 @@ const styles = StyleSheet.create({
   },
   brandGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandIcon: {
-    width: 28,
-    height: 28,
+    width: 30,
+    height: 30,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: theme.border,
-    backgroundColor: theme.surface,
+    borderColor: theme.borderStrong,
+    backgroundColor: '#0F141C',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  brandLogoImg: {
+    width: 22,
+    height: 22,
   },
   brandName: { color: theme.text, fontSize: 16, fontWeight: '700' },
   onboardingScroll: {
@@ -870,4 +933,49 @@ const styles = StyleSheet.create({
   },
   modalTitle: { color: theme.text, fontSize: 17, fontWeight: '600' },
   modalContent: { padding: 18, gap: 14, paddingBottom: 36 },
+  updateFooter: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: theme.border,
+    gap: 6,
+  },
+  updateFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  updateVersionText: {
+    color: theme.dim,
+    fontSize: 12,
+    fontFamily: theme.mono,
+  },
+  updateCheckBtn: {
+    minHeight: 30,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updateCheckBtnActive: {
+    borderColor: theme.accent,
+    backgroundColor: theme.accentSoft,
+  },
+  updateCheckText: {
+    color: theme.muted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  updateCheckTextActive: {
+    color: theme.accent,
+  },
+  updateStatusText: {
+    color: theme.muted,
+    fontSize: 11,
+  },
 });

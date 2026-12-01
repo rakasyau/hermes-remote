@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
@@ -765,6 +765,41 @@ export async function startBridge(options?: {
       return;
     }
 
+    if ((req.method === 'GET' || req.method === 'HEAD') && reqPath === '/api/host/file') {
+      if (!isAuthorized(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Unauthorized' }));
+        return;
+      }
+      const query = new URL(req.url || '/', 'http://bridge.local').searchParams;
+      const lookup = resolveHostImagePath(query.get('path') || '');
+      if (!lookup.ok) {
+        res.writeHead(lookup.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: lookup.error }));
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': lookup.mime,
+        'Content-Length': String(lookup.size),
+        'Cache-Control': 'private, max-age=300',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(lookup.path);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Gagal membaca file gambar' }));
+        } else {
+          res.destroy();
+        }
+      });
+      stream.pipe(res);
+      return;
+    }
+
     if (req.method === 'POST' && reqPath === '/api/host/mkdir') {
       if (!isAuthorized(req)) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -1082,6 +1117,64 @@ async function printPairingBanner(params: {
 }
 
 const HKCU_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+};
+const MAX_HOST_IMAGE_BYTES = 25 * 1024 * 1024;
+
+function resolveHostImagePath(rawParam: string): { ok: true; path: string; mime: string; size: number } | { ok: false; status: number; error: string } {
+  let candidate = String(rawParam || '').trim();
+  while (
+    candidate.length >= 2
+    && ((candidate.startsWith('"') && candidate.endsWith('"'))
+      || (candidate.startsWith("'") && candidate.endsWith("'"))
+      || (candidate.startsWith('`') && candidate.endsWith('`')))
+  ) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+  if (!candidate) {
+    return { ok: false, status: 400, error: 'Parameter path wajib diisi' };
+  }
+
+  if (/^file:/i.test(candidate)) {
+    try {
+      candidate = fileURLToPath(candidate);
+    } catch {
+      return { ok: false, status: 400, error: 'URI file tidak valid' };
+    }
+  } else if (candidate.startsWith('~/') || candidate.startsWith('~\\')) {
+    candidate = path.join(os.homedir(), candidate.slice(2));
+  }
+
+  const resolved = path.resolve(candidate);
+  const segments = resolved.toLowerCase().split(/[\\/]+/).filter(Boolean);
+  if (segments.some((seg) => seg === '.ssh' || seg === '.gnupg' || seg.startsWith('remote-bridge'))) {
+    return { ok: false, status: 403, error: 'Akses ke file sensitif ditolak' };
+  }
+
+  const mime = IMAGE_MIME_BY_EXT[path.extname(resolved).toLowerCase()];
+  if (!mime) {
+    return { ok: false, status: 403, error: 'Hanya file gambar yang diizinkan' };
+  }
+
+  try {
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile()) {
+      return { ok: false, status: 404, error: 'File gambar tidak ditemukan' };
+    }
+    if (stat.size > MAX_HOST_IMAGE_BYTES) {
+      return { ok: false, status: 413, error: 'Ukuran gambar melebihi batas 25 MB' };
+    }
+    return { ok: true, path: resolved, mime, size: stat.size };
+  } catch {
+    return { ok: false, status: 404, error: 'File gambar tidak ditemukan' };
+  }
+}
 const HKCU_RUN_VALUE = 'HermesRemoteBridge';
 const MAC_LAUNCHD_LABEL = 'dev.hermes.remote.bridge';
 const LINUX_SERVICE_NAME = 'hermes-remote-bridge.service';
@@ -1203,16 +1296,32 @@ function systemdQuote(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+function currentScriptPath(): string {
+  return fileURLToPath(import.meta.url);
+}
+
+function nodeScriptFlags(scriptPath: string): string[] {
+  return /\.[cm]?ts$/i.test(scriptPath)
+    ? ['--no-warnings', '--experimental-strip-types']
+    : ['--no-warnings'];
+}
+
+function resolveWorkDir(scriptPath: string): string {
+  const parent = path.resolve(path.dirname(scriptPath), '..');
+  return fs.existsSync(parent) ? parent : path.dirname(scriptPath);
+}
+
 function installWindowsStartup(port: number) {
   // Native filesystem paths, not URL pathnames (which keep spaces as %20).
-  const scriptPath = import.meta.filename;
-  const mobileDir = path.resolve(path.dirname(scriptPath), '..');
+  const scriptPath = currentScriptPath();
+  const workDir = resolveWorkDir(scriptPath);
   const nodeExe = process.execPath;
   const vbsPath = startupVbsPath();
   const hermesHome = hermesDir();
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const q = (s: string) => s.replace(/"/g, '""');
-  const cmd = `"${q(nodeExe)}" --no-warnings --experimental-strip-types "${q(scriptPath)}" --supervised --port ${port}`;
+  const flags = nodeScriptFlags(scriptPath).join(' ');
+  const cmd = `"${q(nodeExe)}" ${flags} "${q(scriptPath)}" --supervised --port ${port}`;
   const vbs = [
     "' Hermes Remote Bridge - auto-start tersembunyi (supervised)",
     'Option Explicit',
@@ -1221,7 +1330,7 @@ function installWindowsStartup(port: number) {
     'Set env = sh.Environment("PROCESS")',
     `env.Item("HERMES_HOME") = "${q(hermesHome)}"`,
     `env.Item("LOCALAPPDATA") = "${q(localAppData)}"`,
-    `sh.CurrentDirectory = "${q(mobileDir)}"`,
+    `sh.CurrentDirectory = "${q(workDir)}"`,
     `sh.Run "${cmd.replace(/"/g, '""')}", 0, False`,
     '',
   ].join('\r\n');
@@ -1259,11 +1368,12 @@ function installWindowsStartup(port: number) {
 }
 
 function installMacStartup(port: number) {
-  const scriptPath = import.meta.filename;
-  const mobileDir = path.resolve(path.dirname(scriptPath), '..');
+  const scriptPath = currentScriptPath();
+  const workDir = resolveWorkDir(scriptPath);
   const plistPath = macLaunchAgentPath();
   const hermesHome = hermesDir();
   const logOut = path.join(hermesHome, 'remote-bridge-launchd.log');
+  const flagLines = nodeScriptFlags(scriptPath).map((flag) => `    <string>${xmlEscape(flag)}</string>`);
   const plist = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -1273,14 +1383,13 @@ function installMacStartup(port: number) {
     '  <key>ProgramArguments</key>',
     '  <array>',
     `    <string>${xmlEscape(process.execPath)}</string>`,
-    '    <string>--no-warnings</string>',
-    '    <string>--experimental-strip-types</string>',
+    ...flagLines,
     `    <string>${xmlEscape(scriptPath)}</string>`,
     '    <string>--supervised</string>',
     '    <string>--port</string>',
     `    <string>${port}</string>`,
     '  </array>',
-    `  <key>WorkingDirectory</key><string>${xmlEscape(mobileDir)}</string>`,
+    `  <key>WorkingDirectory</key><string>${xmlEscape(workDir)}</string>`,
     '  <key>EnvironmentVariables</key>',
     '  <dict>',
     `    <key>HERMES_HOME</key><string>${xmlEscape(hermesHome)}</string>`,
@@ -1308,14 +1417,13 @@ function installMacStartup(port: number) {
 }
 
 function installLinuxStartup(port: number) {
-  const scriptPath = import.meta.filename;
-  const mobileDir = path.resolve(path.dirname(scriptPath), '..');
+  const scriptPath = currentScriptPath();
+  const workDir = resolveWorkDir(scriptPath);
   const servicePath = linuxSystemdServicePath();
   const hermesHome = hermesDir();
   const execLine = [
     systemdQuote(process.execPath),
-    '--no-warnings',
-    '--experimental-strip-types',
+    ...nodeScriptFlags(scriptPath),
     systemdQuote(scriptPath),
     '--supervised',
     '--port',
@@ -1328,7 +1436,7 @@ function installLinuxStartup(port: number) {
     '',
     '[Service]',
     'Type=simple',
-    `WorkingDirectory=${mobileDir}`,
+    `WorkingDirectory=${workDir}`,
     `Environment=HERMES_HOME=${hermesHome}`,
     `ExecStart=${execLine}`,
     'Restart=always',
@@ -1480,7 +1588,8 @@ async function runSupervisedLoop(opts: { host: string; port: number; token?: str
   process.on('SIGINT', handleSignal);
   process.on('SIGTERM', handleSignal);
 
-  const scriptPath = import.meta.filename;
+  const scriptPath = currentScriptPath();
+  const workDir = resolveWorkDir(scriptPath);
   appendBridgeLog(`supervisor started (pid=${process.pid}, port=${opts.port})`);
 
   try {
@@ -1495,7 +1604,7 @@ async function runSupervisedLoop(opts: { host: string; port: number; token?: str
         continue;
       }
 
-      const args = ['--no-warnings', '--experimental-strip-types', scriptPath, '--host', opts.host, '--port', String(opts.port)];
+      const args = [...nodeScriptFlags(scriptPath), scriptPath, '--host', opts.host, '--port', String(opts.port)];
       if (opts.token) args.push('--token', opts.token);
       if (opts.publicUrl) args.push('--public-url', opts.publicUrl);
       if (opts.clearPublicUrl) args.push('--clear-public-url');
@@ -1503,7 +1612,7 @@ async function runSupervisedLoop(opts: { host: string; port: number; token?: str
       appendBridgeLog(`spawning bridge worker on ${opts.host}:${opts.port}`);
       const exitInfo = await new Promise<{ code: number | null; signal: string | null }>((resolve) => {
         const proc = spawn(process.execPath, args, {
-          cwd: path.resolve(path.dirname(scriptPath), '..'),
+          cwd: workDir,
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
         });

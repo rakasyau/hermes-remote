@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   buildPairingLink,
   connectRemote,
@@ -205,6 +208,41 @@ try {
     console.log('reconnect + persisted history OK, messages:', count);
   } finally {
     rpc2.close();
+  }
+
+  // 9) Authenticated host image streaming (/api/host/file)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-img-smoke-'));
+  try {
+    const samplePng = path.join(tmpDir, 'sample.png');
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    fs.writeFileSync(samplePng, pngBytes);
+
+    const sampleJson = path.join(tmpDir, 'secret.json');
+    fs.writeFileSync(sampleJson, '{"secret":true}', 'utf8');
+
+    const unauthRes = await fetch(`${url}/api/host/file?path=${encodeURIComponent(samplePng)}`);
+    assert.equal(unauthRes.status, 401);
+
+    const okRes = await fetch(`${url}/api/host/file?path=${encodeURIComponent(samplePng)}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('content-type'), 'image/png');
+    const fetchedBuf = Buffer.from(await okRes.arrayBuffer());
+    assert.deepEqual(fetchedBuf, pngBytes);
+
+    const nonImgRes = await fetch(`${url}/api/host/file?path=${encodeURIComponent(sampleJson)}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    assert.equal(nonImgRes.status, 403);
+
+    const missingRes = await fetch(`${url}/api/host/file?path=${encodeURIComponent(path.join(tmpDir, 'missing.png'))}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    assert.equal(missingRes.status, 404);
+    console.log('/api/host/file image streaming + auth + guards OK');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
   console.log('BRIDGE_SMOKE_OK');

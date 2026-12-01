@@ -34,6 +34,7 @@ test('image parts become an Indonesian placeholder instead of a URL dump', () =>
   };
   const item = normalizeHistoryRow(row, 0);
   assert.equal(item?.text, 'lihat ini\n[gambar]');
+  assert.deepEqual(item?.images, ['data:image/png;base64,AAAA']);
 });
 
 test('a plain string content row is used as-is', () => {

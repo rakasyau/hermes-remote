@@ -10,6 +10,8 @@
  * level of nesting, blockquotes, horizontal rules, and GFM pipe tables.
  */
 
+import { extractMediaSegments } from '../../lib/hermes/media';
+
 export type Inline =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string }
@@ -35,6 +37,7 @@ export type Block =
   | { type: 'list'; ordered: boolean; start: number; items: ListItem[] }
   | { type: 'blockquote'; children: Block[] }
   | { type: 'table'; align: Alignment[]; header: Inline[][]; rows: Inline[][][] }
+  | { type: 'image'; alt: string; src: string }
   | { type: 'hr' };
 
 const SAFE_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
@@ -352,7 +355,19 @@ function parseBlocks(input: string[]): Block[] {
       body.push(input[i]);
       i += 1;
     }
-    blocks.push({ type: 'paragraph', children: parseInline(body.join('\n').trim()) });
+    const paragraphSource = body.join('\n').trim();
+    const segments = extractMediaSegments(paragraphSource);
+    if (segments.length === 0) {
+      blocks.push({ type: 'paragraph', children: parseInline(paragraphSource) });
+    } else {
+      for (const seg of segments) {
+        if (seg.type === 'image') {
+          blocks.push({ type: 'image', alt: seg.alt, src: seg.src });
+        } else if (seg.text.trim()) {
+          blocks.push({ type: 'paragraph', children: parseInline(seg.text) });
+        }
+      }
+    }
   }
 
   return blocks;

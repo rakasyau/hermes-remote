@@ -89,6 +89,13 @@ function Panel() {
     await refresh()
   })
 
+  const onToggleAutostart = () => run('autostart', async () => {
+    const nextEnabled = !(status && status.autostartInstalled)
+    const result = await api('autostart', { method: 'POST', body: { enabled: nextEnabled }, timeoutMs: 25000 })
+    if (!result.success) throw new Error(result.error || 'Gagal mengubah auto-start')
+    await refresh()
+  })
+
   const onUnpair = () => {
     if (!confirmUnpair) { setConfirmUnpair(true); return }
     run('unpair', async () => {
@@ -106,6 +113,7 @@ function Panel() {
 
   const online = !!(status && status.success && status.bridgeRunning)
   const hermes = !!(status && status.hermesActive)
+  const autostart = !!(status && status.autostartInstalled)
 
   return jsxs('div', {
     className: 'w-full max-w-3xl px-1 py-4 text-sm',
@@ -124,6 +132,7 @@ function Panel() {
         children: [
           jsx(StatusPill, { label: 'Bridge', value: online ? 'aktif' : 'mati', active: online }),
           jsx(StatusPill, { label: 'Hermes', value: hermes ? 'aktif' : 'tidak aktif', active: hermes }),
+          jsx(StatusPill, { label: 'Auto-start', value: autostart ? 'aktif' : 'mati', active: autostart }),
           status && status.hostId
             ? jsx(StatusPill, { label: 'Host', value: String(status.hostId).slice(0, 12), active: false })
             : null
@@ -178,6 +187,7 @@ function Panel() {
         children: [
           online ? null : jsx(ActionButton, { tone: 'primary', disabled: busy !== '', onClick: onStart, children: busy === 'start' ? 'Menjalankan…' : 'Jalankan bridge' }),
           jsx(ActionButton, { disabled: busy !== '', onClick: refresh, children: busy === 'status' ? 'Mengecek…' : 'Cek ulang' }),
+          jsx(ActionButton, { disabled: busy !== '', onClick: onToggleAutostart, children: busy === 'autostart' ? 'Menyimpan…' : (autostart ? 'Matikan auto-start' : 'Aktifkan auto-start') }),
           online ? jsx(ActionButton, { tone: 'danger', disabled: busy !== '', onClick: onStop, children: busy === 'stop' ? 'Menghentikan…' : 'Stop bridge' }) : null,
           jsx(ActionButton, { tone: 'danger', disabled: busy !== '', onClick: onUnpair, children: confirmUnpair ? (busy === 'unpair' ? 'Memutus…' : 'Yakin putuskan pairing?') : 'Putuskan pairing' })
         ]
