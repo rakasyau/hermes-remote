@@ -53,12 +53,23 @@ export type ToolMeta = {
   images?: string[];
 };
 
+export type ActivityKind = 'skill' | 'review' | 'subagent' | 'notice' | 'background' | 'status' | 'plugin';
+
+export type ActivityMeta = {
+  kind: ActivityKind;
+  tone?: 'info' | 'ok' | 'warn' | 'error';
+  title?: string;
+  detail?: string;
+};
+
 export type ChatMessage = {
   key: string;
   role: 'user' | 'assistant' | 'tool' | 'system';
   text: string;
   streaming?: boolean;
   tool?: ToolMeta;
+  activity?: ActivityMeta;
+  reasoning?: string;
   images?: string[];
 };
 

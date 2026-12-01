@@ -4,6 +4,7 @@ import {
   ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { buildCronSubmitParams } from '../lib/hermes/capabilities';
 import type { RpcLike } from '../lib/hermes/sessionModel';
 import { useI18n } from '../lib/i18n';
 import { KeyboardShiftView } from '../lib/useKeyboardInset';
@@ -61,13 +62,13 @@ export function AutomationsPane({
       }) as any;
       const rawList = Array.isArray(res?.jobs) ? res.jobs : Array.isArray(res?.crons) ? res.crons : [];
       const parsed: CronJob[] = rawList.map((row: any, index: number) => ({
-        id: String(row?.id || row?.name || `job-${index}`),
-        name: String(row?.name || row?.id || ''),
+        id: String(row?.job_id || row?.id || row?.name || `job-${index}`),
+        name: String(row?.name || row?.job_id || row?.id || ''),
         schedule: String(row?.schedule || row?.cron || row?.expression || ''),
-        prompt: String(row?.prompt || row?.task || row?.message || ''),
+        prompt: String(row?.prompt || row?.prompt_preview || row?.task || row?.message || ''),
         enabled: row?.enabled !== false && row?.paused !== true && row?.state !== 'paused',
-        lastRun: row?.last_run ? String(row.last_run) : undefined,
-        nextRun: row?.next_run ? String(row.next_run) : undefined,
+        lastRun: row?.last_run_at || row?.last_run ? String(row?.last_run_at || row?.last_run) : undefined,
+        nextRun: row?.next_run_at || row?.next_run ? String(row?.next_run_at || row?.next_run) : undefined,
       })).filter((j: CronJob) => j.name);
       setJobs(parsed);
     } catch (e) {
@@ -111,14 +112,14 @@ export function AutomationsPane({
     }
   };
 
-  const runNow = async (jobName: string) => {
-    setBusyName(jobName);
+  const runNow = async (job: CronJob) => {
+    setBusyName(job.id);
     setError('');
     setNotice('');
     try {
       const conn = await rpc();
-      await conn.request('cron.submit', { name: jobName, ...profileParam });
-      setNotice(tx(`Jadwal "${jobName}" dijalankan sekarang.`, `Running schedule "${jobName}" now.`));
+      await conn.request('cron.submit', buildCronSubmitParams(job.id));
+      setNotice(tx(`Jadwal "${job.name}" dijalankan sekarang.`, `Running schedule "${job.name}" now.`));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -127,13 +128,13 @@ export function AutomationsPane({
   };
 
   const togglePause = async (job: CronJob) => {
-    setBusyName(job.name);
+    setBusyName(job.id);
     setError('');
     try {
       const conn = await rpc();
       await conn.request('cron.manage', {
         action: job.enabled ? 'pause' : 'resume',
-        name: job.name,
+        name: job.id || job.name,
         ...profileParam,
       });
       await load();
@@ -144,14 +145,14 @@ export function AutomationsPane({
     }
   };
 
-  const removeJob = async (jobName: string) => {
-    setBusyName(jobName);
+  const removeJob = async (job: CronJob) => {
+    setBusyName(job.id);
     setError('');
     try {
       const conn = await rpc();
-      await conn.request('cron.manage', { action: 'remove', name: jobName, ...profileParam });
+      await conn.request('cron.manage', { action: 'remove', name: job.id || job.name, ...profileParam });
       setConfirmRemove(null);
-      setNotice(tx(`Jadwal "${jobName}" dihapus.`, `Schedule "${jobName}" deleted.`));
+      setNotice(tx(`Jadwal "${job.name}" dihapus.`, `Schedule "${job.name}" deleted.`));
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -196,7 +197,7 @@ export function AutomationsPane({
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={theme.accent} />}
           renderItem={({ item }) => {
-            const busy = busyName === item.name;
+            const busy = busyName === item.id;
             return (
               <View style={styles.card}>
                 <View style={styles.cardTop}>
@@ -208,7 +209,7 @@ export function AutomationsPane({
                 <Text style={styles.cronExpr}>{item.schedule || '—'}</Text>
                 {item.prompt ? <Text style={styles.prompt} numberOfLines={2}>{item.prompt}</Text> : null}
                 <View style={styles.cardActions}>
-                  <Pressable onPress={() => runNow(item.name)} disabled={busy} style={styles.actionBtn}>
+                  <Pressable onPress={() => runNow(item)} disabled={busy} style={styles.actionBtn}>
                     <Ionicons name="play-outline" size={14} color={theme.accent} />
                     <Text style={[styles.actionText, { color: theme.accent }]}>{tx('Jalankan', 'Run')}</Text>
                   </Pressable>
@@ -216,9 +217,9 @@ export function AutomationsPane({
                     <Ionicons name={item.enabled ? 'pause-outline' : 'play-skip-forward-outline'} size={14} color={theme.text} />
                     <Text style={styles.actionText}>{item.enabled ? tx('Jeda', 'Pause') : tx('Aktifkan', 'Resume')}</Text>
                   </Pressable>
-                  {confirmRemove === item.name ? (
+                  {confirmRemove === item.id ? (
                     <>
-                      <Pressable onPress={() => removeJob(item.name)} disabled={busy} style={styles.dangerBtn}>
+                      <Pressable onPress={() => removeJob(item)} disabled={busy} style={styles.dangerBtn}>
                         <Text style={styles.dangerText}>{tx('Ya, hapus', 'Yes, delete')}</Text>
                       </Pressable>
                       <Pressable onPress={() => setConfirmRemove(null)} style={styles.actionBtn}>
@@ -226,7 +227,7 @@ export function AutomationsPane({
                       </Pressable>
                     </>
                   ) : (
-                    <Pressable onPress={() => setConfirmRemove(item.name)} disabled={busy} style={styles.actionBtn}>
+                    <Pressable onPress={() => setConfirmRemove(item.id)} disabled={busy} style={styles.actionBtn}>
                       <Ionicons name="trash-outline" size={14} color={theme.danger} />
                       <Text style={[styles.actionText, { color: theme.danger }]}>{tx('Hapus', 'Delete')}</Text>
                     </Pressable>

@@ -222,7 +222,7 @@ def _direct_code(ip, port, secret):
     return _group(_b32(bytes(octets) + port_bytes + raw), 6)
 
 
-def _http_json(path, timeout=2.0):
+def _http_json(path, timeout=4.0):
     url = 'http://127.0.0.1:%d%s' % (BRIDGE_PORT, path)
     try:
         with urllib.request.urlopen(url, timeout=timeout) as res:
@@ -231,9 +231,24 @@ def _http_json(path, timeout=2.0):
         return None
 
 
+def _settled_health():
+    health = _http_json('/health')
+    if not health or health.get('hermesActive') or not health.get('hermesChecking'):
+        return health
+    for _ in range(15):
+        time.sleep(0.4)
+        nxt = _http_json('/health')
+        if not nxt:
+            break
+        health = nxt
+        if health.get('hermesActive') or not health.get('hermesChecking'):
+            break
+    return health
+
+
 def _pair_details():
     state = _load_state()
-    health = _http_json('/health') or {}
+    health = _settled_health() or {}
     secret = state.get('pairSecret', '')
     lan = _lan_code(secret)
     direct = ''
@@ -263,7 +278,7 @@ def _ok(**kwargs):
 
 def remote_pair_status(args=None, **kwargs):
     try:
-        health = _http_json('/health')
+        health = _settled_health()
         state = _load_state()
         script_path, _workdir, _flags = _resolve_bridge_script(kwargs.get('project'))
         return _ok(

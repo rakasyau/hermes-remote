@@ -1,6 +1,9 @@
 import { sanitizeTerminalText } from './ansi';
 import { dedupeImages, extractToolImages, isRenderableImageRef } from '../../lib/hermes/media';
-import type { ChatMessage } from '../../lib/hermes/types';
+import type { ActivityMeta, ChatMessage } from '../../lib/hermes/types';
+import type { Language } from '../../lib/i18nContext';
+
+export type { ActivityMeta };
 
 export type ToolStatus = 'running' | 'ok' | 'error';
 
@@ -103,11 +106,85 @@ export function contentToText(content: unknown): string {
 
 function argPreview(args: Record<string, any> | undefined): string | undefined {
   if (!args) return undefined;
-  for (const key of ['command', 'path', 'file_path', 'query', 'url', 'pattern', 'prompt', 'task']) {
+  if (typeof args.command === 'string' && args.command.trim()) return args.command.trim().slice(0, 120);
+  if (typeof args.action === 'string' && args.action.trim() && typeof args.name === 'string' && args.name.trim()) {
+    return `${args.action.trim()} · ${args.name.trim()}`.slice(0, 120);
+  }
+  for (const key of ['path', 'file_path', 'query', 'url', 'pattern', 'name', 'prompt', 'task', 'action', 'goal']) {
     const value = args[key];
     if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 120);
   }
   return undefined;
+}
+
+function firstLine(value: string | undefined, maxLen = 110): string | undefined {
+  if (!value) return undefined;
+  const line = value.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+  if (!line) return undefined;
+  return line.length > maxLen ? `${line.slice(0, maxLen - 1)}…` : line;
+}
+
+export function describeSkillOrMemoryTool(meta: ToolMeta | undefined, lang: Language): ActivityMeta | null {
+  if (!meta) return null;
+  const toolName = meta.name.toLowerCase().trim();
+  const args = meta.args && typeof meta.args === 'object' ? (meta.args as Record<string, unknown>) : undefined;
+  const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+  const argName = typeof args?.name === 'string' ? args.name.trim() : '';
+  const category = typeof args?.category === 'string' ? args.category.trim() : '';
+  const target = typeof args?.target === 'string' ? args.target.trim() : '';
+  const id = lang === 'id';
+  const running = meta.status === 'running';
+  const errored = meta.status === 'error';
+  const tone: ActivityMeta['tone'] = errored ? 'error' : running ? 'info' : 'ok';
+  const summaryDetail = firstLine(meta.summary || meta.detail);
+
+  if (toolName === 'skill_manage' || toolName === 'skills_manage') {
+    const labelName = argName || category || meta.context;
+    const isCreate = action === 'create';
+    const isDelete = action === 'delete' || action === 'remove';
+    const title = isCreate
+      ? (running ? (id ? 'Membuat skill' : 'Creating skill') : errored ? (id ? 'Gagal membuat skill' : 'Skill creation failed') : (id ? 'Skill dibuat' : 'Created skill'))
+      : isDelete
+        ? (running ? (id ? 'Menghapus skill' : 'Removing skill') : errored ? (id ? 'Gagal menghapus skill' : 'Skill removal failed') : (id ? 'Skill dihapus' : 'Removed skill'))
+        : (running ? (id ? 'Memperbarui skill' : 'Updating skill') : errored ? (id ? 'Gagal memperbarui skill' : 'Skill update failed') : (id ? 'Skill diperbarui' : 'Updated skill'));
+    const detail = [labelName, summaryDetail].filter(Boolean).join(' · ') || undefined;
+    return { kind: 'skill', tone, title, detail };
+  }
+
+  if (toolName === 'skill_view') {
+    const labelName = argName || meta.context;
+    const title = running
+      ? (id ? 'Mengevaluasi skill' : 'Evaluating skill')
+      : errored
+        ? (id ? 'Gagal membaca skill' : 'Skill check failed')
+        : (id ? 'Skill dievaluasi' : 'Evaluated skill');
+    const detail = [labelName, summaryDetail].filter(Boolean).join(' · ') || undefined;
+    return { kind: 'skill', tone, title, detail };
+  }
+
+  if (toolName === 'skills_list' || toolName === 'curator' || toolName === 'skill_curator') {
+    const title = running
+      ? (id ? 'Meninjau skill' : 'Reviewing skills')
+      : errored
+        ? (id ? 'Gagal meninjau skill' : 'Skill review failed')
+        : (id ? 'Skill ditinjau' : 'Reviewed skills');
+    const detail = [category || meta.context, summaryDetail].filter(Boolean).join(' · ') || undefined;
+    return { kind: 'review', tone, title, detail };
+  }
+
+  if (toolName === 'memory') {
+    const title = running
+      ? (id ? 'Memperbarui memori' : 'Updating memory')
+      : errored
+        ? (id ? 'Gagal memperbarui memori' : 'Memory update failed')
+        : action === 'remove'
+          ? (id ? 'Memori dihapus' : 'Removed memory')
+          : (id ? 'Memori disimpan' : 'Saved memory');
+    const detail = [target || action || meta.context, summaryDetail].filter(Boolean).join(' · ') || undefined;
+    return { kind: 'review', tone, title, detail };
+  }
+
+  return null;
 }
 
 /**
@@ -131,12 +208,18 @@ function toolFromRow(row: Record<string, any>): ToolMeta {
     ...extractContentImages(row.content ?? row.result),
     ...extractToolImages({ name, detail, args }),
   ]);
+  const summary = typeof row.summary === 'string' && row.summary.trim() ? row.summary.trim() : undefined;
+  const durationS = typeof row.duration_s === 'number'
+    ? row.duration_s
+    : (typeof row.durationS === 'number' ? row.durationS : undefined);
   return {
     name,
     context: typeof row.context === 'string' && row.context.trim() ? row.context.trim() : argPreview(row.args),
     detail: detail || undefined,
+    ...(summary ? { summary } : {}),
+    ...(typeof durationS === 'number' ? { durationS } : {}),
     args,
-    status: 'ok',
+    status: row.is_error === true ? 'error' : 'ok',
     ...(images.length ? { images } : {}),
   };
 }
@@ -176,11 +259,18 @@ export function normalizeHistoryRow(
   const rawContent = record.text ?? record.content;
   const raw = contentToText(rawContent);
   const text = sanitizeTerminalText(raw);
+  const rawReasoning = record.reasoning ?? record.reasoning_content;
+  const reasoning = typeof rawReasoning === 'string'
+    ? sanitizeTerminalText(rawReasoning).trim()
+    : '';
+  const activity = record.activity && typeof record.activity === 'object'
+    ? (record.activity as ActivityMeta)
+    : undefined;
   const images = dedupeImages([
     ...extractContentImages(record.content),
     ...(Array.isArray(record.images) ? record.images.map(String) : []),
   ]);
-  if (!text.trim() && images.length === 0) return null;
+  if (!text.trim() && images.length === 0 && !activity) return null;
 
   return {
     key,
@@ -188,6 +278,8 @@ export function normalizeHistoryRow(
     text,
     ...(options.streaming ? { streaming: true } : {}),
     displayKind: record.display_kind ?? undefined,
+    ...(reasoning ? { reasoning } : {}),
+    ...(activity ? { activity } : {}),
     ...(images.length ? { images } : {}),
   };
 }
@@ -222,10 +314,15 @@ export function toolMetaFromEvent(type: string, payload: any): ToolMeta | null {
   const errorText = typeof data.result === 'object' && data.result
     ? String((data.result as any).error || (data.result as any).message || '')
     : '';
+  const isError = data.is_error === true || (data.is_error !== false && Boolean(errorText));
   const detail = sanitizeTerminalText(
     String(data.result_text || (typeof data.result === 'string' ? data.result : '') || errorText || ''),
   );
+  const rawImagePath = typeof data.image_path === 'string' && isRenderableImageRef(data.image_path)
+    ? [data.image_path.trim()]
+    : [];
   const images = dedupeImages([
+    ...rawImagePath,
     ...extractContentImages(data.result),
     ...extractToolImages({ name, detail, args: data.args }),
   ]);
@@ -235,7 +332,7 @@ export function toolMetaFromEvent(type: string, payload: any): ToolMeta | null {
     detail: detail || undefined,
     summary: typeof data.summary === 'string' && data.summary.trim() ? data.summary.trim() : undefined,
     args: data.args,
-    status: errorText ? 'error' : 'ok',
+    status: isError ? 'error' : 'ok',
     durationS: typeof data.duration_s === 'number' ? data.duration_s : undefined,
     ...(images.length ? { images } : {}),
   };

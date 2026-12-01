@@ -6951,7 +6951,7 @@ var require_websocket = __commonJS({
     var EventEmitter = __require("events");
     var https = __require("https");
     var http2 = __require("http");
-    var net = __require("net");
+    var net2 = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
     var { randomBytes, createHash } = __require("crypto");
@@ -7731,13 +7731,13 @@ var require_websocket = __commonJS({
     __name(emitErrorAndClose, "emitErrorAndClose");
     function netConnect(options) {
       options.path = options.socketPath;
-      return net.connect(options);
+      return net2.connect(options);
     }
     __name(netConnect, "netConnect");
     function tlsConnect(options) {
       options.path = void 0;
       if (!options.servername && options.servername !== "") {
-        options.servername = net.isIP(options.host) ? "" : options.host;
+        options.servername = net2.isIP(options.host) ? "" : options.host;
       }
       return tls.connect(options);
     }
@@ -8476,6 +8476,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs2 from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os2 from "node:os";
 import path2 from "node:path";
 import readline from "node:readline";
@@ -8620,6 +8621,21 @@ function buildPairingLink(opts) {
   return `${PAIR_SCHEME}?${params.toString()}`;
 }
 __name(buildPairingLink, "buildPairingLink");
+function parseAttachJson(raw) {
+  let data;
+  try {
+    data = JSON.parse(raw.trim().split(/\r?\n/).pop() || "{}");
+  } catch {
+    throw new Error("JSON attach tidak valid \u2014 tempel satu baris penuh dari `hermes gateway attach --json`");
+  }
+  const url = String(data.url || "");
+  if (!/^wss?:\/\//.test(url)) throw new Error("attach JSON tidak berisi url ws://");
+  const protocols = Array.isArray(data.protocols) ? data.protocols : [];
+  const ticket = data.ticket ? String(data.ticket) : protocols.find((p) => p.startsWith(TICKET_PREFIX))?.slice(TICKET_PREFIX.length) || "";
+  if (!ticket) throw new Error("attach JSON tidak berisi ticket");
+  return { baseUrl: url, ticket };
+}
+__name(parseAttachJson, "parseAttachJson");
 
 // scripts/hermes-bin.mts
 import fs from "node:fs";
@@ -8638,8 +8654,16 @@ function resolveHermesBin() {
     }
     return "hermes.exe";
   }
-  const posixLocal = path.join(os.homedir(), ".local", "bin", "hermes");
-  if (fs.existsSync(posixLocal)) return posixLocal;
+  const posixCandidates = [
+    path.join(os.homedir(), ".local", "bin", "hermes"),
+    path.join(os.homedir(), ".hermes", "bin", "hermes"),
+    path.join(os.homedir(), ".hermes", "hermes-agent", "venv", "bin", "hermes"),
+    "/opt/homebrew/bin/hermes",
+    "/usr/local/bin/hermes"
+  ];
+  for (const candidate of posixCandidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
   return "hermes";
 }
 __name(resolveHermesBin, "resolveHermesBin");
@@ -8654,6 +8678,35 @@ function execFileAsync(bin, args, timeout) {
   });
 }
 __name(execFileAsync, "execFileAsync");
+function probeWsPortOpen(wsUrl, timeoutMs = 250) {
+  let host = "127.0.0.1";
+  let port = 80;
+  try {
+    const parsed = new URL(wsUrl.replace(/^ws/i, "http"));
+    host = parsed.hostname || "127.0.0.1";
+    port = Number(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
+  } catch {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = /* @__PURE__ */ __name((ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sock.destroy();
+      } catch {
+      }
+      resolve(ok);
+    }, "finish");
+    const sock = net.createConnection({ host, port });
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    sock.once("connect", () => finish(true));
+    sock.once("error", () => finish(false));
+  });
+}
+__name(probeWsPortOpen, "probeWsPortOpen");
 var TicketMinter = class {
   static {
     __name(this, "TicketMinter");
@@ -8662,13 +8715,41 @@ var TicketMinter = class {
   child = null;
   spawnPromise = null;
   recoverPromise = null;
+  activeProbePromise = null;
+  ticketsMode = "unknown";
   wsUrl = "";
+  lastKnownWsUrl = "";
+  prefetchedAttach = null;
   nextId = 1;
   waiters = /* @__PURE__ */ new Map();
   closed = false;
   lastCheck = { at: 0, active: false };
   constructor(hermesBin = resolveHermesBin()) {
     this.hermesBin = hermesBin;
+  }
+  commandInvocation(args) {
+    if (process.platform === "win32" && /\.(cmd|bat)$/i.test(this.hermesBin)) {
+      return { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/c", this.hermesBin, ...args] };
+    }
+    return { command: this.hermesBin, args };
+  }
+  execJsonCommand(args, timeoutMs) {
+    const inv = this.commandInvocation(args);
+    return new Promise((resolve) => {
+      execFile(
+        inv.command,
+        inv.args,
+        { encoding: "utf8", timeout: timeoutMs, windowsHide: true },
+        (err, stdout = "", stderr = "") => {
+          let code = 0;
+          if (err) {
+            const rawCode = err.code;
+            code = typeof rawCode === "number" ? rawCode : 1;
+          }
+          resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+        }
+      );
+    });
   }
   teardown(reason) {
     if (this.child) {
@@ -8689,10 +8770,15 @@ var TicketMinter = class {
   }
   spawnTicketsServe() {
     if (this.child && this.wsUrl) return Promise.resolve(this.wsUrl);
+    if (this.ticketsMode === "unsupported") {
+      return Promise.reject(new Error("gateway tickets subcommand unsupported"));
+    }
     if (this.spawnPromise) return this.spawnPromise;
     this.spawnPromise = new Promise((resolve, reject) => {
-      const child = spawn(this.hermesBin, ["gateway", "tickets", "--serve", "--json"], {
-        stdio: ["pipe", "pipe", "pipe"]
+      const inv = this.commandInvocation(["gateway", "tickets", "--serve", "--json"]);
+      const child = spawn(inv.command, inv.args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true
       });
       this.child = child;
       let settled = false;
@@ -8704,7 +8790,7 @@ var TicketMinter = class {
           this.teardown("hermes gateway tickets --serve timed out");
           reject(new Error("hermes gateway tickets --serve did not respond"));
         }
-      }, 2e4);
+      }, 4e3);
       rl.on("line", (line) => {
         const trimmed = line.trim();
         if (!trimmed) return;
@@ -8717,12 +8803,25 @@ var TicketMinter = class {
         if (msg.type === "hello") {
           const origin = String(msg.endpoint?.api_origin || "");
           const wsUrl = `${origin.replace(/\/+$/, "").replace(/^http/i, "ws")}/api/ws`;
+          this.ticketsMode = "supported";
           this.wsUrl = wsUrl;
+          this.lastKnownWsUrl = wsUrl;
           this.lastCheck = { at: Date.now(), active: true };
           if (!settled) {
             settled = true;
             clearTimeout(helloTimer);
             resolve(wsUrl);
+          }
+          return;
+        }
+        if (msg.type === "error") {
+          this.ticketsMode = "supported";
+          const detail = String(msg.error?.message || msg.error?.code || "gateway tickets unavailable");
+          if (!settled) {
+            settled = true;
+            clearTimeout(helloTimer);
+            this.teardown(detail);
+            reject(new Error(detail));
           }
           return;
         }
@@ -8739,6 +8838,13 @@ var TicketMinter = class {
       });
       child.stderr.on("data", (chunk) => {
         stderrBuf = (stderrBuf + String(chunk)).slice(-500);
+        if (!settled && /not a .*command|invalid choice|unrecognized arguments|unknown command|no such command|invalid_invocation/i.test(stderrBuf)) {
+          this.ticketsMode = "unsupported";
+          settled = true;
+          clearTimeout(helloTimer);
+          this.teardown("gateway tickets subcommand unsupported");
+          reject(new Error("gateway tickets subcommand unsupported"));
+        }
       });
       child.on("error", (err) => {
         clearTimeout(helloTimer);
@@ -8753,6 +8859,9 @@ var TicketMinter = class {
       child.on("exit", (code) => {
         clearTimeout(helloTimer);
         rl.close();
+        if (!settled && code === 2 && this.ticketsMode === "unknown") {
+          this.ticketsMode = "unsupported";
+        }
         this.lastCheck = { at: Date.now(), active: false };
         const reason = `hermes gateway tickets exited (${code ?? "signal"})${stderrBuf ? `: ${stderrBuf.trim()}` : ""}`;
         if (!settled) {
@@ -8766,29 +8875,141 @@ var TicketMinter = class {
     });
     return this.spawnPromise;
   }
-  /** Checks whether Hermes gateway is running without triggering `--recover`. */
+  async probeViaAttach(timeoutMs = 8e3) {
+    const res = await this.execJsonCommand(["gateway", "attach", "--json"], timeoutMs);
+    if (res.code === 0 && res.stdout.trim()) {
+      try {
+        const parsed = parseAttachJson(res.stdout);
+        this.lastKnownWsUrl = parsed.baseUrl;
+        this.prefetchedAttach = {
+          wsUrl: parsed.baseUrl,
+          ticket: parsed.ticket,
+          expiresAt: Date.now() + 2e4
+        };
+        this.lastCheck = { at: Date.now(), active: true };
+        return true;
+      } catch {
+      }
+    }
+    this.prefetchedAttach = null;
+    this.lastCheck = { at: Date.now(), active: false };
+    return false;
+  }
+  /** Checks whether Hermes gateway is running without triggering `--recover` or `--start`. */
   async isHermesActive() {
     if (this.closed) return false;
     if (this.child && this.wsUrl) return true;
-    if (Date.now() - this.lastCheck.at < 5e3) return this.lastCheck.active;
+    if (this.lastCheck.at > 0 && Date.now() - this.lastCheck.at < 8e3) return this.lastCheck.active;
+    if (this.activeProbePromise) return this.activeProbePromise;
+    this.activeProbePromise = (async () => {
+      if (this.lastKnownWsUrl) {
+        const reachable = await probeWsPortOpen(this.lastKnownWsUrl, 250);
+        if (reachable) {
+          this.lastCheck = { at: Date.now(), active: true };
+          return true;
+        }
+        this.lastKnownWsUrl = "";
+        this.prefetchedAttach = null;
+      }
+      if (this.ticketsMode !== "unsupported") {
+        try {
+          await this.spawnTicketsServe();
+          this.lastCheck = { at: Date.now(), active: true };
+          return true;
+        } catch {
+          if (this.ticketsMode !== "unsupported") {
+            this.lastCheck = { at: Date.now(), active: false };
+            return false;
+          }
+        }
+      }
+      return await this.probeViaAttach(8e3);
+    })();
     try {
-      await this.spawnTicketsServe();
-      this.lastCheck = { at: Date.now(), active: true };
-      return true;
-    } catch {
-      this.lastCheck = { at: Date.now(), active: false };
-      return false;
+      return await this.activeProbePromise;
+    } finally {
+      this.activeProbePromise = null;
     }
+  }
+  /** Non-blocking `/health` helper: never exceeds `maxColdWaitMs` even if Python/Hermes is slow. */
+  async getHealthStatus(maxColdWaitMs = 350) {
+    if (this.closed) return { hermesActive: false, hermesChecking: false };
+    if (this.child && this.wsUrl) return { hermesActive: true, hermesChecking: false };
+    if (this.lastCheck.at > 0) {
+      if (Date.now() - this.lastCheck.at >= 8e3) {
+        this.isHermesActive().catch(() => {
+        });
+      }
+      return { hermesActive: this.lastCheck.active, hermesChecking: false };
+    }
+    const probe = this.isHermesActive().then((ok) => ({ settled: true, ok })).catch(() => ({ settled: true, ok: false }));
+    const result = await Promise.race([
+      probe,
+      new Promise(
+        (resolve) => setTimeout(() => resolve({ settled: false, ok: false }), maxColdWaitMs)
+      )
+    ]);
+    if (result.settled) {
+      return { hermesActive: result.ok, hermesChecking: false };
+    }
+    return { hermesActive: false, hermesChecking: true };
+  }
+  async mintViaAttach() {
+    if (this.closed) throw new Error("bridge is closed");
+    if (this.prefetchedAttach && this.prefetchedAttach.expiresAt > Date.now() + 2e3) {
+      const hit = this.prefetchedAttach;
+      this.prefetchedAttach = null;
+      return { wsUrl: hit.wsUrl, ticket: hit.ticket };
+    }
+    const first = await this.execJsonCommand(["gateway", "attach", "--json"], 15e3);
+    if (first.code === 0 && first.stdout.trim()) {
+      try {
+        const parsed = parseAttachJson(first.stdout);
+        this.lastKnownWsUrl = parsed.baseUrl;
+        this.lastCheck = { at: Date.now(), active: true };
+        return { wsUrl: parsed.baseUrl, ticket: parsed.ticket };
+      } catch {
+      }
+    }
+    let recovered = await this.execJsonCommand(["gateway", "attach", "--recover", "--json"], 65e3);
+    if (recovered.code === 2 || /invalid_invocation|unrecognized/i.test(`${recovered.stderr}
+${recovered.stdout}`)) {
+      recovered = await this.execJsonCommand(["gateway", "attach", "--start", "--json"], 65e3);
+    }
+    if (recovered.code === 0 && recovered.stdout.trim()) {
+      try {
+        const parsed = parseAttachJson(recovered.stdout);
+        this.lastKnownWsUrl = parsed.baseUrl;
+        this.lastCheck = { at: Date.now(), active: true };
+        return { wsUrl: parsed.baseUrl, ticket: parsed.ticket };
+      } catch {
+      }
+    }
+    const finalTry = await this.execJsonCommand(["gateway", "attach", "--json"], 15e3);
+    if (finalTry.code === 0 && finalTry.stdout.trim()) {
+      const parsed = parseAttachJson(finalTry.stdout);
+      this.lastKnownWsUrl = parsed.baseUrl;
+      this.lastCheck = { at: Date.now(), active: true };
+      return { wsUrl: parsed.baseUrl, ticket: parsed.ticket };
+    }
+    throw new Error(
+      `hermes gateway attach failed: ${(finalTry.stderr || recovered.stderr || finalTry.stdout || "gateway unavailable").trim()}`
+    );
   }
   async ensureReady() {
     if (this.closed) throw new Error("bridge is closed");
     if (this.child && this.wsUrl) return this.wsUrl;
+    if (this.ticketsMode === "unsupported") return "";
     if (this.recoverPromise) return this.recoverPromise;
     this.recoverPromise = (async () => {
       try {
         return await this.spawnTicketsServe();
-      } catch {
-        await execFileAsync(this.hermesBin, ["gateway", "attach", "--recover", "--json"], 65e3);
+      } catch (err) {
+        if (this.ticketsMode === "unsupported") {
+          throw err;
+        }
+        const inv = this.commandInvocation(["gateway", "attach", "--recover", "--json"]);
+        await execFileAsync(inv.command, inv.args, 65e3);
         return await this.spawnTicketsServe();
       }
     })();
@@ -8799,36 +9020,52 @@ var TicketMinter = class {
     }
   }
   async mint() {
-    await this.ensureReady();
-    if (!this.child || !this.child.stdin.writable) {
-      this.teardown("ticket minter not ready");
-      await this.ensureReady();
+    if (this.ticketsMode === "unsupported") {
+      return this.mintViaAttach();
     }
-    const child = this.child;
-    if (!child) throw new Error("failed to start ticket minter");
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.waiters.delete(id);
-        reject(new Error("timed out waiting for ticket from hermes"));
-      }, 15e3);
-      this.waiters.set(id, { resolve, reject, timer });
-      try {
-        child.stdin.write(`${JSON.stringify({ id, purpose: "interactive" })}
-`);
-      } catch (err) {
-        this.waiters.delete(id);
-        clearTimeout(timer);
-        this.teardown("failed to write to ticket minter");
-        reject(err instanceof Error ? err : new Error(String(err)));
+    try {
+      await this.ensureReady();
+      if (this.ticketsMode === "unsupported") {
+        return this.mintViaAttach();
       }
-    });
+      if (!this.child || !this.child.stdin.writable) {
+        this.teardown("ticket minter not ready");
+        await this.ensureReady();
+      }
+      const child = this.child;
+      if (!child) throw new Error("failed to start ticket minter");
+      const id = this.nextId++;
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.waiters.delete(id);
+          reject(new Error("timed out waiting for ticket from hermes"));
+        }, 15e3);
+        this.waiters.set(id, { resolve, reject, timer });
+        try {
+          child.stdin.write(`${JSON.stringify({ id, purpose: "interactive" })}
+`);
+        } catch (err) {
+          this.waiters.delete(id);
+          clearTimeout(timer);
+          this.teardown("failed to write to ticket minter");
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+    } catch (err) {
+      if (this.ticketsMode === "unsupported") {
+        return this.mintViaAttach();
+      }
+      throw err;
+    }
   }
   reset() {
+    this.prefetchedAttach = null;
+    this.lastKnownWsUrl = "";
     this.teardown("reset");
   }
   close() {
     this.closed = true;
+    this.prefetchedAttach = null;
     this.teardown("bridge closed");
   }
 };
@@ -9117,7 +9354,7 @@ async function startBridge(options) {
     }
     const reqPath = (req.url || "/").split("?")[0];
     if (req.method === "GET" && reqPath === "/health") {
-      const hermesActive = await minter.isHermesActive();
+      const { hermesActive, hermesChecking } = await minter.getHealthStatus(350);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -9125,7 +9362,8 @@ async function startBridge(options) {
           service: "hermes-remote-bridge",
           hostId: state.hostId,
           name: os2.hostname(),
-          hermesActive
+          hermesActive,
+          ...hermesChecking ? { hermesChecking: true } : {}
         })
       );
       return;

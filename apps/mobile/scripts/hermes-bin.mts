@@ -4,7 +4,7 @@ import path from 'node:path';
 
 /**
  * Resolve the `hermes` CLI executable cleanly on Windows and POSIX even when
- * the install dir (`%LOCALAPPDATA%\hermes\bin`) is not in the caller's PATH.
+ * the install dir (`%LOCALAPPDATA%\hermes\bin`) or `~/.local/bin` is not in PATH.
  * Prefers `.exe` over `.cmd` on Windows so `spawn` / `execFileSync` works
  * without needing `shell: true`.
  */
@@ -23,7 +23,15 @@ export function resolveHermesBin(): string {
     return 'hermes.exe';
   }
 
-  const posixLocal = path.join(os.homedir(), '.local', 'bin', 'hermes');
-  if (fs.existsSync(posixLocal)) return posixLocal;
+  const posixCandidates = [
+    path.join(os.homedir(), '.local', 'bin', 'hermes'),
+    path.join(os.homedir(), '.hermes', 'bin', 'hermes'),
+    path.join(os.homedir(), '.hermes', 'hermes-agent', 'venv', 'bin', 'hermes'),
+    '/opt/homebrew/bin/hermes',
+    '/usr/local/bin/hermes',
+  ];
+  for (const candidate of posixCandidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
   return 'hermes';
 }

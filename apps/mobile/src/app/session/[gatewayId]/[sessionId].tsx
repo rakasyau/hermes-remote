@@ -6,8 +6,11 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Composer } from '../../../components/Composer';
+import { HermesThinkingIndicator } from '../../../components/HermesThinkingIndicator';
 import { TranscriptMessage } from '../../../components/TranscriptMessage';
+import { TranscriptToolGroup } from '../../../components/TranscriptToolGroup';
 import { sanitizeTerminalText } from '../../../components/transcript/ansi';
+import { groupTranscriptItems, type DisplayTranscriptEntry } from '../../../components/transcript/grouping';
 import { normalizeHistoryRows, toolMetaFromEvent } from '../../../components/transcript/normalize';
 import { HermesStatusBar } from '../../../components/hermes';
 import { Button, Card } from '../../../components/ui';
@@ -148,6 +151,12 @@ export default function ChatScreen() {
   const [pending, setPending] = useState<PendingPrompt[]>([]);
   const [promptInput, setPromptInput] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [busyStartedAt, setBusyStartedAt] = useState<number | undefined>();
+  const [thinkingPhase, setThinkingPhase] = useState('');
+  const [thinkingDetail, setThinkingDetail] = useState('');
+  const [liveReasoning, setLiveReasoning] = useState('');
+  const [liveNotice, setLiveNotice] = useState('');
+  const [skillsCatalogTick, setSkillsCatalogTick] = useState(0);
   const [reconnecting, setReconnecting] = useState(false);
   const [status, setStatus] = useState('');
   const [title, setTitle] = useState('');
@@ -166,7 +175,9 @@ export default function ChatScreen() {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [hasUnseenBelow, setHasUnseenBelow] = useState(false);
 
-  const listRef = useRef<FlatList<ChatMessage>>(null);
+  const listRef = useRef<FlatList<DisplayTranscriptEntry>>(null);
+  const liveReasoningRef = useRef('');
+  const displayEntries = useMemo(() => groupTranscriptItems(messages), [messages]);
   const generationRef = useRef<number>(0);
   const revisionRef = useRef<number>(0);
   const disposedRef = useRef(false);
@@ -212,9 +223,9 @@ export default function ChatScreen() {
   }, []);
 
   useEffect(() => {
-    messagesLenRef.current = messages.length;
-    syncScrollMetrics(messages.length);
-  }, [messages.length, syncScrollMetrics]);
+    messagesLenRef.current = displayEntries.length;
+    syncScrollMetrics(displayEntries.length);
+  }, [displayEntries.length, syncScrollMetrics]);
 
   useEffect(() => {
     return () => {
@@ -285,8 +296,39 @@ export default function ChatScreen() {
     requestAnimationFrame(() => scrollToBottom(true));
   }, [scrollToBottom]);
 
+  const startTurnProgress = useCallback((phase: string) => {
+    setBusy(true);
+    setBusyStartedAt((prev) => prev ?? Date.now());
+    setThinkingPhase(phase);
+  }, []);
+
+  const clearTurnProgress = useCallback(() => {
+    setBusy(false);
+    setBusyStartedAt(undefined);
+    setThinkingPhase('');
+    setThinkingDetail('');
+    liveReasoningRef.current = '';
+    setLiveReasoning('');
+  }, []);
+
   const handleFrame = useCallback((frame: RpcFrame, targetSid: string) => {
     const en = langRef.current === 'en';
+    const scrollOrFlag = () => {
+      if (stickToBottomRef.current) {
+        requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+      } else {
+        setHasUnseenBelow(true);
+      }
+    };
+    const appendActivity = (activity: NonNullable<ChatMessage['activity']>, fallbackText = '') => {
+      const text = sanitizeTerminalText(fallbackText || [activity.title, activity.detail].filter(Boolean).join(': ')).trim();
+      setMessages((current) => [
+        ...current,
+        { key: `act-${newId()}`, role: 'system', text, activity },
+      ]);
+      scrollOrFlag();
+    };
+
     if (frame.method === 'event') {
       const type = String(frame.params?.type || '');
       if (type === 'request.cancel') {
@@ -305,20 +347,42 @@ export default function ChatScreen() {
       adoptRevision(frame.params?.revision ?? payload.revision);
 
       if (type === 'message.start') {
-        setBusy(true);
-        setStatus(en ? 'Hermes is replying…' : 'Hermes sedang menjawab…');
-        setMessages((current) => {
-          if (current.some((m) => m.streaming)) return current;
-          return [...current, { key: `a-${newId()}`, role: 'assistant', text: '', streaming: true }];
-        });
-        if (stickToBottomRef.current) {
-          requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-        } else {
-          setHasUnseenBelow(true);
-        }
-      } else if (type === 'thinking.delta' || type === 'agent.step' || type === 'tool.generating') {
-        setBusy(true);
+        liveReasoningRef.current = '';
+        setLiveReasoning('');
+        setThinkingDetail('');
+        startTurnProgress(en ? 'Thinking…' : 'Sedang berpikir…');
+        setStatus(en ? 'Hermes is working…' : 'Hermes sedang bekerja…');
+        scrollOrFlag();
+      } else if (type === 'thinking.delta' || type === 'agent.step') {
+        startTurnProgress(en ? 'Thinking…' : 'Sedang berpikir…');
         setStatus(en ? 'Hermes is thinking…' : 'Hermes sedang berpikir…');
+        if (typeof payload.text === 'string' && payload.text) {
+          const chunk = sanitizeTerminalText(payload.text);
+          if (chunk.trim()) {
+            liveReasoningRef.current += chunk;
+            setLiveReasoning(liveReasoningRef.current);
+          }
+        }
+      } else if (type === 'reasoning.delta') {
+        startTurnProgress(en ? 'Reasoning…' : 'Sedang menalar…');
+        setStatus(en ? 'Hermes is reasoning…' : 'Hermes sedang menalar…');
+        if (typeof payload.text === 'string' && payload.text) {
+          const chunk = sanitizeTerminalText(payload.text);
+          if (chunk) {
+            liveReasoningRef.current += chunk;
+            setLiveReasoning(liveReasoningRef.current);
+          }
+        }
+      } else if (type === 'reasoning.available') {
+        startTurnProgress(en ? 'Reasoning…' : 'Sedang menalar…');
+      } else if (type === 'tool.generating') {
+        const toolHint = sanitizeTerminalText(String(payload.tool_name || payload.name || '')).trim();
+        startTurnProgress(
+          toolHint
+            ? (en ? `Preparing ${toolHint}…` : `Menyiapkan ${toolHint}…`)
+            : (en ? 'Preparing tool…' : 'Menyiapkan tool…'),
+        );
+        setStatus(en ? 'Hermes is preparing a tool…' : 'Hermes sedang menyiapkan tool…');
       } else if (type === 'message.delta') {
         if (payload.text === null) {
           setMessages((current) => current.map((m) => (m.streaming ? { ...m, streaming: false } : m)));
@@ -326,15 +390,27 @@ export default function ChatScreen() {
         }
         const chunk = payload.text;
         if (typeof chunk !== 'string' || !chunk) return;
+        startTurnProgress(en ? 'Writing reply…' : 'Menulis jawaban…');
         setStatus(en ? 'Hermes is replying…' : 'Hermes sedang menjawab…');
+        const reasoningSnap = liveReasoningRef.current.trim();
         setMessages((current) => {
           const copy = [...current];
           const index = copy.findIndex((m) => m.streaming);
           if (index < 0) {
-            copy.push({ key: `a-${newId()}`, role: 'assistant', text: chunk, streaming: true });
+            copy.push({
+              key: `a-${newId()}`,
+              role: 'assistant',
+              text: chunk,
+              streaming: true,
+              ...(reasoningSnap ? { reasoning: reasoningSnap } : {}),
+            });
             return copy;
           }
-          copy[index] = { ...copy[index], text: copy[index].text + chunk };
+          copy[index] = {
+            ...copy[index],
+            text: copy[index].text + chunk,
+            ...(reasoningSnap && !copy[index].reasoning ? { reasoning: reasoningSnap } : {}),
+          };
           return copy;
         });
         if (!stickToBottomRef.current) setHasUnseenBelow(true);
@@ -342,10 +418,21 @@ export default function ChatScreen() {
         if (typeof payload.text === 'string' && payload.text) {
           const clean = sanitizeTerminalText(payload.text);
           if (!clean) return;
+          startTurnProgress(en ? 'Writing reply…' : 'Menulis jawaban…');
+          const reasoningSnap = liveReasoningRef.current.trim();
           setMessages((current) => {
             const index = current.findIndex((m) => m.streaming);
             if (index < 0) {
-              return [...current, { key: `a-${newId()}`, role: 'assistant', text: clean, streaming: true }];
+              return [
+                ...current,
+                {
+                  key: `a-${newId()}`,
+                  role: 'assistant',
+                  text: clean,
+                  streaming: true,
+                  ...(reasoningSnap ? { reasoning: reasoningSnap } : {}),
+                },
+              ];
             }
             const copy = [...current];
             const prev = copy[index];
@@ -358,20 +445,36 @@ export default function ChatScreen() {
         const meta = toolMetaFromEvent('tool.start', payload);
         if (!meta) return;
         const toolKey = `t-${payload.tool_id || payload.tool_call_id || newId()}`;
+        startTurnProgress(en ? `Running ${meta.name}…` : `Menjalankan ${meta.name}…`);
+        setThinkingDetail(meta.context || '');
+        setStatus(en ? `Running ${meta.name}…` : `Menjalankan ${meta.name}…`);
         setMessages((current) => [
           ...current.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
           { key: toolKey, role: 'tool', text: '', tool: meta },
         ]);
-        if (stickToBottomRef.current) {
-          requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-        } else {
-          setHasUnseenBelow(true);
+        scrollOrFlag();
+      } else if (type === 'tool.progress') {
+        const line = sanitizeTerminalText(String(payload.line || payload.message || payload.text || '')).trim();
+        if (line) {
+          const preview = line.split(/\r?\n/)[0]?.slice(0, 120) || '';
+          if (preview) setThinkingDetail(preview);
+        }
+        const id = String(payload.tool_id || payload.tool_call_id || '');
+        if (id && line) {
+          const toolKey = `t-${id}`;
+          setMessages((current) => current.map((m) => {
+            if (m.role !== 'tool' || m.key !== toolKey || !m.tool) return m;
+            const prevDetail = m.tool.detail ? `${m.tool.detail}\n` : '';
+            return { ...m, tool: { ...m.tool, detail: `${prevDetail}${line}` } };
+          }));
         }
       } else if (type === 'tool.complete') {
         const meta = toolMetaFromEvent('tool.complete', payload);
         if (!meta) return;
         const id = String(payload.tool_id || payload.tool_call_id || '');
         const toolKey = `t-${id}`;
+        setThinkingPhase(en ? 'Analyzing results…' : 'Menganalisis hasil…');
+        setThinkingDetail('');
         setMessages((current) => {
           const exists = id && current.some((m) => m.role === 'tool' && m.key === toolKey);
           if (!exists) {
@@ -387,7 +490,10 @@ export default function ChatScreen() {
           });
         });
       } else if (type === 'message.complete') {
-        setBusy(false);
+        const finalReasoning = sanitizeTerminalText(
+          String(payload.reasoning || payload.reasoning_content || liveReasoningRef.current || ''),
+        ).trim();
+        clearTurnProgress();
         setStatus(sanitizeTerminalText(String(payload.error || payload.failure_reason || '')));
         setMessages((current) => {
           const lastIndex = current.findIndex((m) => m.streaming);
@@ -399,16 +505,102 @@ export default function ChatScreen() {
             const cleanText = useTransformed
               ? sanitizeTerminalText(payload.text)
               : (sanitizeTerminalText(last.text) || sanitizeTerminalText(rawFallback));
-            copy[lastIndex] = { ...last, text: cleanText, streaming: false };
+            copy[lastIndex] = {
+              ...last,
+              text: cleanText,
+              streaming: false,
+              ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+            };
             return copy;
           }
           if (!payload.response_reused && typeof payload.text === 'string' && payload.text) {
             const cleanText = sanitizeTerminalText(payload.text);
-            if (cleanText) return [...current, { key: `f-${newId()}`, role: 'assistant', text: cleanText }];
+            if (cleanText) {
+              return [
+                ...current,
+                {
+                  key: `f-${newId()}`,
+                  role: 'assistant',
+                  text: cleanText,
+                  ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+                },
+              ];
+            }
           }
           return current;
         });
         if (!stickToBottomRef.current) setHasUnseenBelow(true);
+      } else if (type === 'review.summary') {
+        const detail = sanitizeTerminalText(String(payload.text || payload.summary || '')).trim();
+        if (detail) {
+          appendActivity({
+            kind: 'review',
+            tone: 'ok',
+            title: en ? 'Self-improvement review' : 'Evaluasi mandiri & skill',
+            detail,
+          }, detail);
+        }
+      } else if (type === 'plugin.card') {
+        const cardTitle = sanitizeTerminalText(String(payload.title || payload.plugin || 'Plugin')).trim();
+        const detail = sanitizeTerminalText(String(payload.body || payload.text || payload.summary || '')).trim();
+        const tone = payload.tone === 'error' ? 'error' : payload.tone === 'warn' ? 'warn' : 'info';
+        if (cardTitle || detail) {
+          appendActivity({
+            kind: 'plugin',
+            tone,
+            title: cardTitle || 'Plugin',
+            ...(detail ? { detail } : {}),
+          });
+        }
+      } else if (type === 'agent.print') {
+        const detail = sanitizeTerminalText(String(payload.text || payload.message || '')).trim();
+        if (detail) {
+          appendActivity({
+            kind: 'notice',
+            tone: 'info',
+            title: 'Hermes',
+            detail,
+          }, detail);
+        }
+      } else if (type === 'background.complete' || type === 'btw.complete') {
+        const bgTitle = type === 'btw.complete'
+          ? (en ? 'Side note (/btw)' : 'Catatan samping (/btw)')
+          : (en ? 'Background task finished' : 'Tugas latar selesai');
+        const detail = sanitizeTerminalText(
+          String(payload.result_text || payload.text || payload.summary || payload.title || ''),
+        ).trim();
+        appendActivity({
+          kind: 'background',
+          tone: payload.is_error ? 'error' : 'ok',
+          title: bgTitle,
+          ...(detail ? { detail } : {}),
+        });
+      } else if (type === 'subagent.start') {
+        const goal = sanitizeTerminalText(String(payload.goal || payload.name || '')).trim();
+        startTurnProgress(en ? 'Running subagent…' : 'Menjalankan subagent…');
+        if (goal) setThinkingDetail(goal.slice(0, 120));
+      } else if (type === 'subagent.progress') {
+        const detail = sanitizeTerminalText(String(payload.message || payload.text || payload.status || '')).trim();
+        if (detail) setThinkingDetail(detail.split(/\r?\n/)[0]?.slice(0, 120) || '');
+      } else if (type === 'subagent.complete') {
+        const goal = sanitizeTerminalText(String(payload.goal || payload.name || '')).trim();
+        const detail = sanitizeTerminalText(String(payload.summary || payload.result_text || '')).trim();
+        const subTitle = en
+          ? `Subagent finished${goal ? `: ${goal}` : ''}`
+          : `Subagent selesai${goal ? `: ${goal}` : ''}`;
+        appendActivity({
+          kind: 'subagent',
+          tone: payload.is_error ? 'error' : 'ok',
+          title: subTitle,
+          ...(detail ? { detail } : {}),
+        });
+      } else if (type === 'skills.changed') {
+        setSkillsCatalogTick((n) => n + 1);
+      } else if (type === 'notification.show') {
+        const note = sanitizeTerminalText(String(payload.text || payload.message || '')).trim();
+        if (note) setLiveNotice(note);
+      } else if (type === 'notification.clear') {
+        setLiveNotice('');
       } else if (type === 'session.title') {
         const nextTitle = typeof payload.title === 'string' ? payload.title : typeof payload.text === 'string' ? payload.text : '';
         if (nextTitle.trim()) setTitle(nextTitle.trim());
@@ -422,8 +614,15 @@ export default function ChatScreen() {
           setReasoning(parseReasoning(info.reasoning_effort ?? info.effort));
         }
       } else if (type === 'status.update' || type === 'notice') {
-        const note = sanitizeTerminalText(String(payload.message || payload.status || payload.text || ''));
-        if (note) setStatus(note);
+        const note = sanitizeTerminalText(String(payload.message || payload.status || payload.text || '')).trim();
+        if (note) {
+          setStatus(note);
+          if (type === 'status.update') {
+            setThinkingDetail(note.split(/\r?\n/)[0]?.slice(0, 120) || '');
+          } else if (!/connection|reconnect|koneksi|terputus/i.test(note)) {
+            appendActivity({ kind: 'notice', tone: 'info', title: 'Info', detail: note }, note);
+          }
+        }
       } else if (type === 'approval.request') {
         const promptId = String(payload.prompt_id || payload.request_id || '');
         const item: PendingPrompt = {
@@ -460,7 +659,7 @@ export default function ChatScreen() {
         }
       } else if (type === 'error') {
         setStatus(sanitizeTerminalText(String(payload.message || 'error')));
-        setBusy(false);
+        clearTurnProgress();
       }
       return;
     }
@@ -471,7 +670,7 @@ export default function ChatScreen() {
       const item = pendingFromRequest(frame.method, frame.id, payload, targetSid);
       if (item) setPending((current) => upsertPending(current, item));
     }
-  }, [adoptGeneration, adoptRevision]);
+  }, [adoptGeneration, adoptRevision, clearTurnProgress, startTurnProgress]);
 
   const connectAndResume = useCallback(async (): Promise<RpcSocket | null> => {
     if (!gatewayId || !sid) return null;
@@ -489,7 +688,7 @@ export default function ChatScreen() {
       const unlistenClose = socket.onClosed(() => {
         if (disposedRef.current) return;
         setRpc(null);
-        setBusy(false);
+        clearTurnProgress();
         setStatus(en ? 'Connection lost — tap Reconnect' : 'Koneksi terputus — ketuk Sambung ulang');
       });
       cleanupRef.current = () => {
@@ -519,7 +718,15 @@ export default function ChatScreen() {
       setMessages(normalizeHistoryRows(sourceRows));
 
       const running = Boolean(snapshot?.running);
-      setBusy(running);
+      setLiveNotice('');
+      if (running) {
+        liveReasoningRef.current = '';
+        setLiveReasoning('');
+        setThinkingDetail('');
+        startTurnProgress(en ? 'Hermes is working…' : 'Hermes sedang bekerja…');
+      } else {
+        clearTurnProgress();
+      }
       setStatus(running ? (en ? 'Hermes is running…' : 'Hermes sedang berjalan…') : '');
 
       const hydratedPrompts: PendingPrompt[] = (Array.isArray(snapshot?.prompts) ? snapshot.prompts : []).map((p: any) => {
@@ -557,7 +764,7 @@ export default function ChatScreen() {
     } finally {
       if (!disposedRef.current) setReconnecting(false);
     }
-  }, [gatewayId, sid, connect, getConnection, handleFrame, adoptGeneration, adoptRevision, scrollToBottom]);
+  }, [gatewayId, sid, connect, getConnection, handleFrame, adoptGeneration, adoptRevision, scrollToBottom, startTurnProgress, clearTurnProgress]);
 
   useEffect(() => {
     disposedRef.current = false;
@@ -623,7 +830,10 @@ export default function ChatScreen() {
     const wireImages = submitAttachments(attachments);
 
     try {
-      setBusy(true);
+      liveReasoningRef.current = '';
+      setLiveReasoning('');
+      setThinkingDetail('');
+      startTurnProgress(tx('Mengirim ke Hermes…', 'Sending to Hermes…'));
       setStatus(tx('Mengirim…', 'Sending…'));
       await activeRpc.request('prompt.submit', {
         session_id: sid,
@@ -633,7 +843,7 @@ export default function ChatScreen() {
         ...profileParam,
       });
     } catch (e) {
-      setBusy(false);
+      clearTurnProgress();
       const message = e instanceof Error ? e.message : String(e);
       setStatus(message);
       throw e;
@@ -682,7 +892,7 @@ export default function ChatScreen() {
         execution_generation: generationRef.current,
         ...profileParam,
       });
-      setBusy(false);
+      clearTurnProgress();
       setStatus(tx('Dihentikan', 'Stopped'));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -699,7 +909,7 @@ export default function ChatScreen() {
             execution_generation: generationRef.current,
             ...profileParam,
           });
-          setBusy(false);
+          clearTurnProgress();
           setStatus(tx('Dihentikan', 'Stopped'));
           return;
         } catch (retryErr) {
@@ -774,9 +984,17 @@ export default function ChatScreen() {
     }
   };
 
-  const renderItem = ({ item }: { item: ChatMessage }) => (
-    <TranscriptMessage item={item} style={styles.transcript} />
+  const activelyStreamingProse = useMemo(
+    () => messages.some((m) => m.role === 'assistant' && m.streaming && m.text.trim().length > 0),
+    [messages],
   );
+
+  const renderItem = ({ item }: { item: DisplayTranscriptEntry }) => {
+    if (item.kind === 'tool_group') {
+      return <TranscriptToolGroup tools={item.tools} />;
+    }
+    return <TranscriptMessage item={item.item} style={styles.transcript} />;
+  };
 
   return (
     <SafeAreaView style={styles.screen} edges={['bottom', 'left', 'right']}>
@@ -814,7 +1032,7 @@ export default function ChatScreen() {
           <TranscriptMediaProvider value={mediaConn}>
             <FlatList
               ref={listRef}
-              data={messages}
+              data={displayEntries}
               keyExtractor={(item) => item.key}
               renderItem={renderItem}
               keyboardShouldPersistTaps="handled"
@@ -882,7 +1100,7 @@ export default function ChatScreen() {
                   listRef.current?.scrollToEnd({ animated: false });
                 }, 60);
               }}
-              contentContainerStyle={[styles.list, messages.length === 0 && styles.listEmpty]}
+              contentContainerStyle={[styles.list, displayEntries.length === 0 && !busy && styles.listEmpty]}
               ListHeaderComponent={(
                 <>
                   <HermesStatusBar cells={[
@@ -894,7 +1112,24 @@ export default function ChatScreen() {
                   {status ? <Text style={styles.status}>{status}</Text> : null}
                 </>
               )}
-              ListEmptyComponent={!reconnecting ? (
+              ListFooterComponent={(
+                <>
+                  {liveNotice ? (
+                    <View style={styles.liveNoticeBanner} testID="hermes-live-notice">
+                      <Text style={styles.liveNoticeText}>{liveNotice}</Text>
+                    </View>
+                  ) : null}
+                  {busy && !activelyStreamingProse ? (
+                    <HermesThinkingIndicator
+                      phaseLabel={thinkingPhase || tx('Sedang berpikir…', 'Thinking…')}
+                      detailText={thinkingDetail}
+                      reasoningText={liveReasoning}
+                      startedAt={busyStartedAt}
+                    />
+                  ) : null}
+                </>
+              )}
+              ListEmptyComponent={!reconnecting && !busy ? (
                 <View style={styles.emptyChat}>
                   <Text style={styles.emptyChatTitle}>
                     {tx('Mulai percakapan dengan Hermes', 'Start a conversation with Hermes')}
@@ -995,6 +1230,7 @@ export default function ChatScreen() {
           provider={provider}
           reasoning={reasoning}
           busy={busy}
+          skillsTick={skillsCatalogTick}
           keyboardVisible={keyboardVisible}
           onSend={send}
           onSteer={steer}
@@ -1260,6 +1496,16 @@ const styles = StyleSheet.create({
     color: theme.accent,
   },
   status: { color: theme.accent, fontSize: 11, marginTop: 8, marginBottom: 4, textAlign: 'center' },
+  liveNoticeBanner: {
+    backgroundColor: theme.surfaceAlt,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 10,
+  },
+  liveNoticeText: { color: theme.text, fontSize: 12, lineHeight: 17 },
   emptyChat: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 48, paddingHorizontal: 24, gap: 6 },
   emptyChatTitle: { color: theme.text, fontSize: 15, fontWeight: '600', textAlign: 'center' },
   emptyChatSub: { color: theme.dim, fontSize: 12, textAlign: 'center', lineHeight: 18 },

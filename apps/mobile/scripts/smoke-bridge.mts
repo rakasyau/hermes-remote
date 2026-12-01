@@ -17,6 +17,7 @@ import {
   encodeLanPairCode,
 } from '../src/lib/hermes/pairing.ts';
 import { newId } from '../src/lib/hermes/rpc.ts';
+import { deleteSession } from '../src/lib/hermes/sessions.ts';
 import type { GatewayConfig } from '../src/lib/hermes/types.ts';
 import { startBridge } from './lan-bridge.mts';
 
@@ -25,10 +26,15 @@ const bridge = await startBridge({ host: '127.0.0.1', port: 0, token: TOKEN });
 const url = `http://127.0.0.1:${bridge.port}`;
 
 try {
-  // 1) /health reports bridge identity & live Hermes status
-  const healthRes = await fetch(`${url}/health`);
-  assert.equal(healthRes.status, 200);
-  const health = await healthRes.json() as any;
+  // 1) /health reports bridge identity & live Hermes status (waiting for cold startup check to settle)
+  let health: any = null;
+  for (let i = 0; i < 15; i++) {
+    const healthRes = await fetch(`${url}/health`);
+    assert.equal(healthRes.status, 200);
+    health = await healthRes.json();
+    if (!health.hermesChecking) break;
+    await new Promise((r) => setTimeout(r, 400));
+  }
   assert.equal(health.service, 'hermes-remote-bridge');
   assert.equal(health.hostId, bridge.hostId);
   assert.equal(health.hermesActive, true, 'expected local Hermes gateway to be active');
@@ -206,6 +212,7 @@ try {
     const count = (snap2?.messages || []).length;
     assert.ok(count >= 2, `expected >= 2 persisted messages after reconnect, got ${count}`);
     console.log('reconnect + persisted history OK, messages:', count);
+    await deleteSession(rpc2, sid).catch(() => {});
   } finally {
     rpc2.close();
   }

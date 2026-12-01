@@ -313,6 +313,7 @@ export async function probeHost(
       hostId?: string;
       name?: string;
       hermesActive?: boolean;
+      hermesChecking?: boolean;
     } | null;
 
     if (data?.service === 'hermes-remote-bridge') {
@@ -338,7 +339,7 @@ export async function probeHost(
         }
       }
       return {
-        state: data.hermesActive === false ? 'hermes_stopped' : 'online',
+        state: data.hermesActive === false && !data.hermesChecking ? 'hermes_stopped' : 'online',
         activeUrl: origin,
         via: classifyUrl(origin),
         latencyMs,
@@ -418,12 +419,13 @@ export async function discoverHostById(
           service?: string;
           hostId?: string;
           hermesActive?: boolean;
+          hermesChecking?: boolean;
           name?: string;
         } | null;
         if (data?.service === 'hermes-remote-bridge' && data?.hostId === hostId) {
           return {
             origin,
-            hermesActive: data.hermesActive !== false,
+            hermesActive: data.hermesActive !== false || Boolean(data.hermesChecking),
             name: data.name,
           };
         }

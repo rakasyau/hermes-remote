@@ -4,30 +4,24 @@ import {
   ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  inspectInstalledOrHubSkill,
+  installHubSkill,
+  loadPluginsList,
+  normalizeSkills,
+  reloadMcpServers,
+  searchOrBrowseHubSkills,
+  togglePluginState,
+  type PluginItem,
+  type SkillInspectResult,
+  type SkillItem,
+} from '../lib/hermes/capabilities';
 import type { RpcLike } from '../lib/hermes/sessionModel';
 import { useI18n } from '../lib/i18n';
 import { theme } from '../theme';
+import { TranscriptMessage } from './TranscriptMessage';
 
 type CapSection = 'skills' | 'plugins' | 'mcp';
-
-type SkillItem = {
-  name: string;
-  category: string;
-  description: string;
-  source?: string;
-  installed?: boolean;
-};
-
-type PluginItem = {
-  key: string;
-  name: string;
-  version: string;
-  enabled: boolean;
-  tools: number;
-  hooks: number;
-  commands: number;
-  error: string;
-};
 
 type McpItem = {
   name: string;
@@ -38,36 +32,10 @@ type McpItem = {
   urlOrCmd: string;
 };
 
-function normalizeSkills(payload: any): SkillItem[] {
-  const out: SkillItem[] = [];
-  const raw = payload?.skills ?? payload?.items ?? payload?.results ?? [];
-  const pushEntry = (entry: any, category = 'general') => {
-    if (typeof entry === 'string') {
-      out.push({ name: entry, category, description: '' });
-      return;
-    }
-    if (!entry || typeof entry !== 'object') return;
-    const name = String(entry.name || entry.slug || entry.id || '');
-    if (!name) return;
-    out.push({
-      name,
-      category: String(entry.category || category || 'general'),
-      description: String(entry.description || entry.summary || ''),
-      source: entry.source ? String(entry.source) : undefined,
-      installed: typeof entry.installed === 'boolean' ? entry.installed : undefined,
-    });
-  };
-  if (Array.isArray(raw)) {
-    for (const item of raw) pushEntry(item);
-  } else if (raw && typeof raw === 'object') {
-    for (const [category, entries] of Object.entries(raw)) {
-      if (Array.isArray(entries)) {
-        for (const item of entries) pushEntry(item, category);
-      }
-    }
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
-}
+type InspectedSkillModal = SkillInspectResult & {
+  item: SkillItem;
+  fromHub: boolean;
+};
 
 export function CapabilitiesPane({
   profile,
@@ -88,7 +56,8 @@ export function CapabilitiesPane({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [inspected, setInspected] = useState<{ name: string; content: string } | null>(null);
+  const [inspected, setInspected] = useState<InspectedSkillModal | null>(null);
+  const [showRawSkill, setShowRawSkill] = useState(false);
 
   const profileParam = useMemo(() => (profile ? { profile } : {}), [profile]);
 
@@ -101,18 +70,7 @@ export function CapabilitiesPane({
         const res = await conn.request('skills.manage', { action: 'list', ...profileParam });
         setSkills(normalizeSkills(res));
       } else if (target === 'plugins') {
-        const res = await conn.request('plugins.list', { ...profileParam }) as any;
-        const list = (Array.isArray(res?.plugins) ? res.plugins : []).map((p: any) => ({
-          key: String(p?.key || p?.name || ''),
-          name: String(p?.name || p?.key || ''),
-          version: String(p?.version || ''),
-          enabled: Boolean(p?.enabled),
-          tools: Number(p?.tools || 0),
-          hooks: Number(p?.hooks || 0),
-          commands: Number(p?.commands || 0),
-          error: String(p?.error || ''),
-        })).filter((p: PluginItem) => p.name);
-        setPlugins(list);
+        setPlugins(await loadPluginsList(conn, profile));
       } else {
         const res = await conn.request('mcp.servers.list', { ...profileParam }) as any;
         const list = (Array.isArray(res?.servers) ? res.servers : []).map((m: any) => ({
@@ -130,21 +88,45 @@ export function CapabilitiesPane({
     } finally {
       setLoading(false);
     }
-  }, [profileParam, rpc, section]);
+  }, [profile, profileParam, rpc, section]);
 
   useEffect(() => {
     const timer = setTimeout(() => { loadSection(section).catch(() => {}); }, 0);
     return () => clearTimeout(timer);
   }, [loadSection, section]);
 
-  const inspectSkill = async (skillName: string) => {
-    setBusyId(skillName);
+  const fetchHub = useCallback(async (searchText: string) => {
+    setLoading(true);
     setError('');
     try {
       const conn = await rpc();
-      const res = await conn.request('skills.manage', { action: 'inspect', name: skillName, ...profileParam }) as any;
-      const body = String(res?.content || res?.skill?.content || res?.description || res?.summary || JSON.stringify(res, null, 2));
-      setInspected({ name: skillName, content: body });
+      setHubResults(await searchOrBrowseHubSkills(conn, searchText, profile));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [profile, rpc]);
+
+  const inspectSkill = async (skill: SkillItem, fromHub: boolean) => {
+    const busyKey = skill.identifier || skill.name;
+    setBusyId(busyKey);
+    setError('');
+    try {
+      const conn = await rpc();
+      const detail = await inspectInstalledOrHubSkill(conn, skill, { hubMode: fromHub, profile });
+      const fallbackBody = tx(
+        'Skill ini terpasang dan siap dipakai. Belum ada detail SKILL.md tambahan.',
+        'This skill is installed and ready to use. No additional SKILL.md details found.',
+      );
+      setShowRawSkill(false);
+      setInspected({
+        ...detail,
+        content: detail.content || detail.description || fallbackBody,
+        rawContent: detail.rawContent || detail.description || fallbackBody,
+        item: skill,
+        fromHub,
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -152,35 +134,31 @@ export function CapabilitiesPane({
     }
   };
 
-  const searchHub = async () => {
-    const needle = query.trim();
-    if (!needle) return;
-    setLoading(true);
+  const installSkill = async (skill: SkillItem) => {
+    const busyKey = skill.identifier || skill.name;
+    setBusyId(busyKey);
     setError('');
     try {
       const conn = await rpc();
-      const res = await conn.request('skills.manage', { action: 'search', query: needle, ...profileParam });
-      setHubResults(normalizeSkills(res));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const installSkill = async (skillName: string) => {
-    setBusyId(skillName);
-    setError('');
-    try {
-      const conn = await rpc();
-      await conn.request('skills.manage', { action: 'install', name: skillName, ...profileParam });
-      setNotice(tx(`Skill ${skillName} dipasang.`, `Skill ${skillName} installed.`));
+      await installHubSkill(conn, skill, profile);
+      setNotice(tx(`Skill ${skill.name} dipasang.`, `Skill ${skill.name} installed.`));
+      setInspected(null);
       setHubMode(false);
       await loadSection('skills');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const toggleHubMode = () => {
+    const nextHub = !hubMode;
+    setHubMode(nextHub);
+    setNotice('');
+    setError('');
+    if (nextHub && hubResults.length === 0) {
+      fetchHub(query).catch(() => {});
     }
   };
 
@@ -194,7 +172,7 @@ export function CapabilitiesPane({
         await conn.request('skills.reload', { ...profileParam });
         setNotice(tx('Daftar skill dimuat ulang.', 'Skills reloaded.'));
       } else if (section === 'mcp') {
-        await conn.request('reload.mcp', { ...profileParam });
+        await reloadMcpServers(conn);
         setNotice(tx('Server MCP dimuat ulang.', 'MCP servers reloaded.'));
       }
       await loadSection(section);
@@ -210,7 +188,7 @@ export function CapabilitiesPane({
     setError('');
     try {
       const conn = await rpc();
-      await conn.request('plugins.manage', { action: 'toggle', name: plugin.key, ...profileParam });
+      await togglePluginState(conn, plugin, profile);
       await loadSection('plugins');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -233,7 +211,7 @@ export function CapabilitiesPane({
         <View style={styles.toolbarActions}>
           {section === 'skills' ? (
             <Pressable
-              onPress={() => { setHubMode((v) => !v); setNotice(''); }}
+              onPress={toggleHubMode}
               style={[styles.secondaryBtn, hubMode && styles.secondaryActive]}
               accessibilityRole="button"
             >
@@ -243,7 +221,15 @@ export function CapabilitiesPane({
             </Pressable>
           ) : null}
           <Pressable
-            onPress={() => (section === 'plugins' ? loadSection('plugins') : reloadSkillsOrMcp())}
+            onPress={() => {
+              if (section === 'skills' && hubMode) {
+                fetchHub(query).catch(() => {});
+              } else if (section === 'plugins') {
+                loadSection('plugins').catch(() => {});
+              } else {
+                reloadSkillsOrMcp().catch(() => {});
+              }
+            }}
             disabled={busyId === '__reload__'}
             style={styles.iconBtn}
             accessibilityRole="button"
@@ -283,7 +269,7 @@ export function CapabilitiesPane({
           <TextInput
             value={query}
             onChangeText={setQuery}
-            onSubmitEditing={() => { if (hubMode) searchHub().catch(() => {}); }}
+            onSubmitEditing={() => { if (hubMode) fetchHub(query).catch(() => {}); }}
             placeholder={hubMode ? tx('Cari skill di Hub lalu tekan enter…', 'Search Hub skills then press enter…') : tx('Filter skill…', 'Filter skills…')}
             placeholderTextColor={theme.dim}
             style={styles.searchInput}
@@ -292,7 +278,7 @@ export function CapabilitiesPane({
             autoCorrect={false}
           />
           {hubMode ? (
-            <Pressable onPress={() => searchHub()} style={styles.inlineSearchBtn} accessibilityRole="button">
+            <Pressable onPress={() => fetchHub(query)} style={styles.inlineSearchBtn} accessibilityRole="button">
               <Text style={styles.inlineSearchText}>{tx('Cari', 'Search')}</Text>
             </Pressable>
           ) : null}
@@ -311,31 +297,52 @@ export function CapabilitiesPane({
       ) : section === 'skills' ? (
         <FlatList
           data={filteredSkills}
-          keyExtractor={(item) => `${item.category}:${item.name}`}
+          keyExtractor={(item) => `${item.category}:${item.identifier || item.name}`}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={loading} onRefresh={() => loadSection('skills')} tintColor={theme.accent} />}
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => (hubMode ? installSkill(item.name) : inspectSkill(item.name))}
-              disabled={busyId === item.name}
-              style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surfaceHover }]}
-            >
-              <View style={styles.rowBody}>
-                <View style={styles.titleLine}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>{item.name}</Text>
-                  <Text style={styles.badge}>{item.category}</Text>
+          refreshControl={
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={() => (hubMode ? fetchHub(query) : loadSection('skills'))}
+              tintColor={theme.accent}
+            />
+          }
+          renderItem={({ item }) => {
+            const busyKey = item.identifier || item.name;
+            const isBusy = busyId === busyKey;
+            return (
+              <Pressable
+                onPress={() => inspectSkill(item, hubMode)}
+                disabled={isBusy}
+                style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surfaceHover }]}
+              >
+                <View style={styles.rowBody}>
+                  <View style={styles.titleLine}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>{item.name}</Text>
+                    <Text style={styles.badge}>{item.category}</Text>
+                  </View>
+                  {item.description ? <Text style={styles.rowDesc} numberOfLines={2}>{item.description}</Text> : null}
                 </View>
-                {item.description ? <Text style={styles.rowDesc} numberOfLines={2}>{item.description}</Text> : null}
-              </View>
-              {busyId === item.name ? (
-                <ActivityIndicator size="small" color={theme.accent} />
-              ) : hubMode ? (
-                <Text style={styles.installText}>{tx('Pasang', 'Install')}</Text>
-              ) : (
-                <Ionicons name="chevron-forward" size={15} color={theme.dim} />
-              )}
-            </Pressable>
-          )}
+                {isBusy ? (
+                  <ActivityIndicator size="small" color={theme.accent} />
+                ) : hubMode ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      installSkill(item).catch(() => {});
+                    }}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={tx(`Pasang ${item.name}`, `Install ${item.name}`)}
+                    style={styles.installChipBtn}
+                  >
+                    <Text style={styles.installText}>{tx('Pasang', 'Install')}</Text>
+                  </Pressable>
+                ) : (
+                  <Ionicons name="chevron-forward" size={15} color={theme.dim} />
+                )}
+              </Pressable>
+            );
+          }}
           ListEmptyComponent={
             <Text style={styles.empty}>
               {hubMode ? tx('Ketik kata kunci lalu tekan Cari.', 'Enter keywords then tap Search.') : tx('Belum ada skill ditemukan.', 'No skills found.')}
@@ -355,6 +362,7 @@ export function CapabilitiesPane({
                   <Text style={styles.rowTitle} numberOfLines={1}>{item.name}</Text>
                   {item.version ? <Text style={styles.badge}>v{item.version}</Text> : null}
                 </View>
+                {item.description ? <Text style={styles.rowDesc} numberOfLines={2}>{item.description}</Text> : null}
                 <Text style={styles.rowMeta}>
                   {`${item.tools} ${tx('tool', 'tools')} · ${item.hooks} ${tx('hook', 'hooks')} · ${item.commands} ${tx('perintah', 'cmds')}`}
                 </Text>
@@ -404,13 +412,44 @@ export function CapabilitiesPane({
         <SafeAreaView style={styles.modalRoot} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.modal}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle} numberOfLines={1}>{inspected?.name || tx('Detail skill', 'Skill detail')}</Text>
-              <Pressable onPress={() => setInspected(null)} accessibilityRole="button" accessibilityLabel={tx('Tutup', 'Close')}>
-                <Ionicons name="close" size={22} color={theme.muted} />
-              </Pressable>
+              <View style={styles.modalTitleCol}>
+                <Text style={styles.modalTitle} numberOfLines={1}>{inspected?.name || tx('Detail skill', 'Skill detail')}</Text>
+                {inspected?.source ? <Text style={styles.modalSub}>{inspected.source}</Text> : null}
+              </View>
+              <View style={styles.modalHeaderActions}>
+                <Pressable
+                  onPress={() => setShowRawSkill((v) => !v)}
+                  style={styles.rawToggleBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.rawToggleText}>{showRawSkill ? tx('Rapi', 'Formatted') : 'Raw'}</Text>
+                </Pressable>
+                {inspected?.fromHub ? (
+                  <Pressable
+                    onPress={() => inspected && installSkill(inspected.item)}
+                    disabled={busyId === (inspected?.item.identifier || inspected?.item.name)}
+                    style={styles.inlineSearchBtn}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.inlineSearchText}>{tx('Pasang', 'Install')}</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={() => setInspected(null)} accessibilityRole="button" accessibilityLabel={tx('Tutup', 'Close')} hitSlop={8}>
+                  <Ionicons name="close" size={22} color={theme.muted} />
+                </Pressable>
+              </View>
             </View>
-            <ScrollView style={styles.modalBody}>
-              <Text style={styles.modalCode}>{inspected?.content}</Text>
+            {inspected?.description ? (
+              <Text style={styles.modalDesc}>{inspected.description}</Text>
+            ) : null}
+            <ScrollView style={styles.modalBody} contentContainerStyle={styles.modalBodyContent}>
+              {showRawSkill ? (
+                <Text style={styles.modalCode} selectable>{inspected?.rawContent}</Text>
+              ) : (
+                <TranscriptMessage
+                  item={{ key: `skill-doc-${inspected?.name || 'x'}`, role: 'assistant', text: inspected?.content || '' }}
+                />
+              )}
             </ScrollView>
           </View>
         </SafeAreaView>
@@ -474,6 +513,10 @@ const styles = StyleSheet.create({
   rowDesc: { color: theme.muted, fontSize: 12, lineHeight: 17 },
   rowMeta: { color: theme.dim, fontSize: 11 },
   rowError: { color: theme.danger, fontSize: 11 },
+  installChipBtn: {
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: theme.radiusSmall,
+    borderWidth: 1, borderColor: theme.accent, backgroundColor: theme.accentSoft,
+  },
   installText: { color: theme.accent, fontSize: 12, fontWeight: '600' },
   toggleBtn: {
     paddingHorizontal: 10, paddingVertical: 6, borderRadius: theme.radiusSmall,
@@ -485,8 +528,18 @@ const styles = StyleSheet.create({
   empty: { color: theme.muted, fontSize: 13, textAlign: 'center', paddingVertical: 32 },
   modalRoot: { flex: 1, backgroundColor: theme.bg },
   modal: { flex: 1, backgroundColor: theme.bg, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  modalTitle: { color: theme.text, fontSize: 17, fontWeight: '600', flex: 1 },
-  modalBody: { flex: 1, backgroundColor: theme.surface, borderRadius: theme.radiusSmall, borderWidth: 1, borderColor: theme.border, padding: 12 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 10 },
+  modalTitleCol: { flex: 1, minWidth: 0 },
+  modalTitle: { color: theme.text, fontSize: 17, fontWeight: '600' },
+  modalSub: { color: theme.dim, fontSize: 11, marginTop: 2 },
+  modalHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rawToggleBtn: {
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6,
+    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
+  },
+  rawToggleText: { color: theme.muted, fontSize: 11, fontWeight: '600' },
+  modalDesc: { color: theme.muted, fontSize: 12, lineHeight: 17, marginBottom: 10 },
+  modalBody: { flex: 1, backgroundColor: theme.surface, borderRadius: theme.radiusSmall, borderWidth: 1, borderColor: theme.border },
+  modalBodyContent: { padding: 12, paddingBottom: 24 },
   modalCode: { color: theme.text, fontSize: 12, lineHeight: 18, fontFamily: theme.mono },
 });

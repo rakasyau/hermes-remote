@@ -22,7 +22,7 @@ import {
   resolveImageSource,
   type MediaConnectionInfo,
 } from '../lib/hermes/media';
-import type { ChatMessage } from '../lib/hermes/types';
+import type { ActivityMeta, ChatMessage } from '../lib/hermes/types';
 import { useI18n, type Language } from '../lib/i18nContext';
 import { useTranscriptMedia } from '../lib/mediaContext';
 import { isSafeHref, parseMarkdown, type Alignment, type Block, type Inline } from './transcript/markdown';
@@ -523,7 +523,7 @@ function TranscriptImageFrame({
   );
 }
 
-function TranscriptImageCard({
+export function TranscriptImageCard({
   src,
   alt,
   caret,
@@ -693,13 +693,106 @@ function ToolCard({
   );
 }
 
-function formatDuration(seconds: number, lang: Language): string {
+export function formatDuration(seconds: number, lang: Language): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '';
   if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
   if (seconds < 60) return `${seconds.toFixed(1)} s`;
   const minutes = Math.floor(seconds / 60);
   const rest = Math.round(seconds % 60);
   return lang === 'en' ? `${minutes}m ${rest}s` : `${minutes} mnt ${rest} s`;
+}
+
+const ACTIVITY_TONE_COLOR: Record<NonNullable<ActivityMeta['tone']>, string> = {
+  info: colors.accent,
+  ok: colors.ok,
+  warn: colors.warn,
+  error: colors.danger,
+};
+
+function activityKindLabel(kind: ActivityMeta['kind'], lang: Language): string {
+  const id = lang === 'id';
+  switch (kind) {
+    case 'skill':
+      return 'Skill';
+    case 'review':
+      return id ? 'Tinjauan' : 'Review';
+    case 'subagent':
+      return 'Subagent';
+    case 'background':
+      return id ? 'Latar belakang' : 'Background';
+    case 'status':
+      return 'Status';
+    case 'plugin':
+      return 'Plugin';
+    case 'notice':
+    default:
+      return 'Info';
+  }
+}
+
+function ActivityCard({
+  activity,
+  images,
+  onOpenLink,
+}: {
+  activity: ActivityMeta;
+  images?: string[];
+  onOpenLink?: (href: string) => void;
+}) {
+  const { lang, tx } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const tone = activity.tone ?? 'info';
+  const dotColor = ACTIVITY_TONE_COLOR[tone];
+  const badge = activityKindLabel(activity.kind, lang);
+  const detail = activity.detail ? sanitizeTerminalText(activity.detail).trim() : '';
+  const longDetail = detail.length > 140 || detail.includes('\n');
+
+  return (
+    <View style={[styles.activityCard, { borderLeftColor: dotColor }]} testID="transcript-activity">
+      <View style={styles.activityHeader}>
+        <View style={[styles.activityDot, { backgroundColor: dotColor }]} accessibilityElementsHidden importantForAccessibility="no" />
+        <Text style={styles.activityBadge}>{badge}</Text>
+        {activity.title ? (
+          <Text style={styles.activityTitle} numberOfLines={2}>
+            {activity.title}
+          </Text>
+        ) : null}
+        {longDetail ? (
+          <Pressable
+            onPress={() => setExpanded((v) => !v)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            hitSlop={6}
+            style={styles.activityToggleBtn}
+          >
+            <Text style={styles.activityToggle}>
+              {expanded ? tx('Tutup', 'Hide') : tx('Lihat', 'View')}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {detail ? (
+        longDetail ? (
+          expanded ? (
+            <Text style={styles.activityDetail} selectable>{detail}</Text>
+          ) : (
+            <Text style={styles.activityDetail} numberOfLines={2}>{detail}</Text>
+          )
+        ) : (
+          <Text style={styles.activityDetail} selectable>{detail}</Text>
+        )
+      ) : null}
+
+      {images && images.length > 0 ? (
+        <View style={styles.imageStack}>
+          {images.map((imgSrc, idx) => (
+            <TranscriptImageCard key={`${imgSrc}-${idx}`} src={imgSrc} onOpenLink={onOpenLink} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 /**
@@ -709,9 +802,12 @@ function formatDuration(seconds: number, lang: Language): string {
  * can drop this in without touching its state shape.
  */
 export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLink, style }: TranscriptMessageProps) {
-  const { lang } = useI18n();
+  const { lang, tx } = useI18n();
   const { role, text, streaming } = item;
   const isTool = role === 'tool';
+  const isActivity = role === 'system' && Boolean(item.activity);
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
+  const reasoning = item.reasoning ? sanitizeTerminalText(item.reasoning).trim() : '';
   const sanitized = useMemo(() => sanitizeTerminalText(text), [text]);
 
   const userPrepared = useMemo(() => {
@@ -730,7 +826,7 @@ export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLi
   }, [role, sanitized, item.images]);
 
   const richPrepared = useMemo(() => {
-    if (isTool || role === 'user') {
+    if (isTool || isActivity || role === 'user') {
       return { blocks: [] as Block[], extraImages: [] as string[] };
     }
     const fromData = extractEmbeddedDataImages(sanitized);
@@ -745,7 +841,7 @@ export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLi
     const inBlocks = collectMarkdownBlockImages(blocks);
     const extraImages = allAttached.filter((src) => !inBlocks.has(src.trim()));
     return { blocks, extraImages };
-  }, [isTool, role, sanitized, item.images]);
+  }, [isTool, isActivity, role, sanitized, item.images]);
 
   const containerStyle = [
     styles.container,
@@ -757,11 +853,15 @@ export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLi
 
   return (
     <View style={containerStyle} accessibilityLabel={ROLE_A11Y[lang][role] ?? ROLE_A11Y[lang].system}>
-      <Text style={styles.role} accessibilityElementsHidden importantForAccessibility="no">
-        {label}
-      </Text>
+      {!isActivity ? (
+        <Text style={styles.role} accessibilityElementsHidden importantForAccessibility="no">
+          {label}
+        </Text>
+      ) : null}
 
-      {isTool ? (
+      {isActivity && item.activity ? (
+        <ActivityCard activity={item.activity} images={item.images} onOpenLink={onOpenLink} />
+      ) : isTool ? (
         <ToolCard
           meta={(item as ChatMessage & { tool?: ToolMeta }).tool}
           text={text}
@@ -782,31 +882,59 @@ export function TranscriptMessage({ item, defaultExpandedTools = false, onOpenLi
             </View>
           ) : null}
         </View>
-      ) : richPrepared.blocks.length === 0 && richPrepared.extraImages.length === 0 ? (
-        <Text style={styles.body} selectable>{streaming ? '▍' : ''}</Text>
       ) : (
         <View {...(streaming ? { accessibilityLiveRegion: 'polite' as const } : null)}>
-          {richPrepared.blocks.map((block, index) => (
-            <View key={index} style={index > 0 ? styles.blockGap : undefined}>
-              <BlockView
-                block={block}
-                onOpenLink={onOpenLink}
-                caret={streaming && richPrepared.extraImages.length === 0 && index === richPrepared.blocks.length - 1}
-              />
-            </View>
-          ))}
-          {richPrepared.extraImages.length > 0 ? (
-            <View style={[styles.imageStack, richPrepared.blocks.length > 0 && styles.blockGap]}>
-              {richPrepared.extraImages.map((imgSrc, idx) => (
-                <TranscriptImageCard
-                  key={`${imgSrc}-${idx}`}
-                  src={imgSrc}
-                  onOpenLink={onOpenLink}
-                  caret={Boolean(streaming && idx === richPrepared.extraImages.length - 1)}
-                />
-              ))}
+          {role === 'assistant' && reasoning ? (
+            <View style={styles.reasoningWrap}>
+              <Pressable
+                onPress={() => setReasoningExpanded((v) => !v)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: reasoningExpanded }}
+                hitSlop={6}
+                style={styles.reasoningToggleBtn}
+                testID="transcript-reasoning-toggle"
+              >
+                <Text style={styles.reasoningToggleText}>
+                  {reasoningExpanded
+                    ? tx('Sembunyikan penalaran ▴', 'Hide reasoning ▴')
+                    : tx('Lihat penalaran ▾', 'View reasoning ▾')}
+                </Text>
+              </Pressable>
+              {reasoningExpanded ? (
+                <ScrollView style={styles.reasoningBox} nestedScrollEnabled testID="transcript-reasoning-box">
+                  <Text style={styles.reasoningText} selectable>{reasoning}</Text>
+                </ScrollView>
+              ) : null}
             </View>
           ) : null}
+
+          {richPrepared.blocks.length === 0 && richPrepared.extraImages.length === 0 ? (
+            <Text style={styles.body} selectable>{streaming ? '▍' : ''}</Text>
+          ) : (
+            <>
+              {richPrepared.blocks.map((block, index) => (
+                <View key={index} style={index > 0 ? styles.blockGap : undefined}>
+                  <BlockView
+                    block={block}
+                    onOpenLink={onOpenLink}
+                    caret={streaming && richPrepared.extraImages.length === 0 && index === richPrepared.blocks.length - 1}
+                  />
+                </View>
+              ))}
+              {richPrepared.extraImages.length > 0 ? (
+                <View style={[styles.imageStack, richPrepared.blocks.length > 0 && styles.blockGap]}>
+                  {richPrepared.extraImages.map((imgSrc, idx) => (
+                    <TranscriptImageCard
+                      key={`${imgSrc}-${idx}`}
+                      src={imgSrc}
+                      onOpenLink={onOpenLink}
+                      caret={Boolean(streaming && idx === richPrepared.extraImages.length - 1)}
+                    />
+                  ))}
+                </View>
+              ) : null}
+            </>
+          )}
         </View>
       )}
     </View>
@@ -1123,5 +1251,82 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 12,
+  },
+  activityCard: {
+    alignSelf: 'stretch',
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.border,
+    borderLeftWidth: 3,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  activityHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  activityDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  activityBadge: {
+    color: colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
+  },
+  activityTitle: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  activityToggleBtn: {
+    marginLeft: 'auto',
+    paddingVertical: 1,
+  },
+  activityToggle: {
+    color: colors.link,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  activityDetail: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  reasoningWrap: {
+    marginBottom: 8,
+    gap: 6,
+  },
+  reasoningToggleBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  reasoningToggleText: {
+    color: colors.link,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reasoningBox: {
+    maxHeight: 180,
+    backgroundColor: colors.codeBg,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+  },
+  reasoningText: {
+    color: colors.textSecondary,
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    lineHeight: 16,
   },
 });

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, FlatList, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -37,6 +37,7 @@ type Props = {
   provider?: string;
   reasoning?: ReasoningEffort | null;
   busy: boolean;
+  skillsTick?: number;
   keyboardVisible?: boolean;
   onSend: (text: string, attachments: UploadedAttachment[]) => Promise<void> | void;
   onSteer?: (text: string) => Promise<void> | void;
@@ -116,6 +117,7 @@ export function Composer({
   provider,
   reasoning = null,
   busy,
+  skillsTick = 0,
   keyboardVisible = false,
   onSend,
   onSteer,
@@ -140,6 +142,7 @@ export function Composer({
   const [confirmPending, setConfirmPending] = useState<ConfirmPending | null>(null);
 
   const [commands, setCommands] = useState<[string, string][]>([]);
+  const loadedTickRef = useRef(-1);
   const profile = gateway?.profile;
 
   const efforts: { value: ReasoningEffort | null; label: string }[] = [
@@ -164,12 +167,14 @@ export function Composer({
   }, [ensureRpc, rpc]);
 
   useEffect(() => {
-    if (!rpc?.isOpen || commands.length > 0) return;
+    if (!rpc?.isOpen) return;
+    if (commands.length > 0 && loadedTickRef.current === skillsTick) return;
     let alive = true;
     const timer = setTimeout(() => {
       rpc.request('commands.catalog', profile ? { profile } : {})
         .then((res: any) => {
           if (!alive) return;
+          loadedTickRef.current = skillsTick;
           const pairs = Array.isArray(res?.pairs)
             ? res.pairs.filter((pair: unknown): pair is [string, string] =>
               Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string')
@@ -182,7 +187,7 @@ export function Composer({
       alive = false;
       clearTimeout(timer);
     };
-  }, [commands.length, profile, rpc]);
+  }, [commands.length, profile, rpc, skillsTick]);
 
   const slashSuggestions = useMemo(() => {
     const trimmed = text.trimStart();

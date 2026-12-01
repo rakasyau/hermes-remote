@@ -25,9 +25,10 @@
 - **Full Hermes Workspace Parity**:
   - **Sessions**: Search, filter (`All` / `Active` / `Pinned` / `Archived`), pin, archive, rename, branch, move workspace folder, compress/reset, and delete sessions.
   - **Projects**: Browse project trees, browse host folders/drives remotely, create/delete projects, and launch project-scoped or general sessions.
-  - **Capabilities**: Inspect, search Hub, install, and reload **Skills**, toggle **Plugins**, and inspect/reload **MCP** servers.
+  - **Capabilities**: Inspect, search Hub, install, and reload **Skills** (using schema-safe local/Hub inspection), toggle **Plugins**, and inspect/reload **MCP** servers.
   - **Automations**: Create, trigger, pause, resume, and remove scheduled cron jobs.
-- **Rich Chat, Images & Navigation**: Streaming Markdown replies, inline image previews with fullscreen zoom lightbox (`MEDIA:`, Markdown images, data URLs, and tool outputs via authenticated bridge streaming), floating **`Bottom` / `New messages`** jump button in every session, horizontally scrollable tables, collapsible code blocks, structured ANSI-clean tool cards, `/` slash commands, turn steering, interrupt control, and native file/image attachments.
+- **Rich Chat, Live Status, Collapsible Tools & Navigation**: Live animated Hermes thinking/reasoning indicator during runs, consecutive tool executions collapsed into a clean summary dropdown so answers stay easy to read, inline milestone chips & activity cards for skill creation/evaluation, memory saves, reviews, and background tasks, streaming Markdown replies, inline image previews with fullscreen zoom lightbox, floating **`Bottom` / `New messages`** jump button in every session, horizontally scrollable tables, collapsible code blocks, `/` slash commands, turn steering, interrupt control, and native file/image attachments.
+- **Hermes Gateway Multi-Version Support**: Supports both `hermes gateway tickets` (v0.23.5+) and `hermes gateway attach` (v0.23.0+) with a fast non-blocking `/health` endpoint.
 - **Mobile Polish & Bilingual UI**: Instant **`ID` | `EN`** toggle in the header and smooth Android Edge-to-Edge keyboard handling across the composer and modals.
 
 ---
@@ -36,7 +37,7 @@
 
 ### 1. Install the Android App
 
-1. Download **`Hermes-Remote-v0.2.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
+1. Download **`Hermes-Remote-v0.3.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
 2. When a newer release is published in the future, Hermes Remote notifies you inside the app — tap **Update now** (**Update sekarang**) to download and install automatically.
 
 ### 2. Install & Pair the Standalone Plugin on Your Computer
@@ -180,7 +181,7 @@ npm run smoke:bridge
 **Hermes Remote** adalah aplikasi mobile pendamping (**Android**) dan plugin standalone untuk mengontrol **Hermes Desktop & Gateway** dari HP Anda dengan **pairing sekali selamanya**, pratinjau gambar inline & *lightbox*, tombol cepat **Ke bawah / Pesan baru** pada setiap sesi, serta **notifikasi & instalasi pembaruan otomatis** langsung dari dalam aplikasi.
 
 ### Cara Pakai (Tanpa Clone Repo & Tanpa Build Manual)
-1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.2.0.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya.
+1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.3.0.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya. App ini juga kini menampilkan status berpikir/menalar Hermes secara live, dropdown ringkas untuk eksekusi tool beruntun, kartu ringkas aktivitas skill/evaluasi, perbaikan klik Skills, dan kompatibilitas Hermes v0.23.0+.
 2. **Pasang Plugin di Komputer (1 Langkah)**:
    ```bash
    hermes plugins install rakasyau/hermes-remote/plugins/hermes-remote --enable
