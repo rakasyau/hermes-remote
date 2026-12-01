@@ -3,33 +3,33 @@
 ALL = [
     {
         'name': 'remote_pair_status',
-        'description': 'Cek apakah Hermes Remote Bridge aktif dan apakah gateway Hermes di host bisa dijangkau.',
+        'description': 'Check whether the Hermes Remote Bridge is running, whether the local Hermes gateway is reachable, and whether OS login auto-start is installed.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
     {
         'name': 'remote_pair_info',
-        'description': 'Ambil QR pairing, kode Wi-Fi/LAN, kode lintas jaringan, dan jalur host. Tidak pernah mengembalikan token.',
+        'description': 'Get pairing QR details, 8-character Wi-Fi/LAN code, cross-network code, and detected host URLs. Never returns bearer tokens.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
     {
         'name': 'remote_pair_start',
-        'description': 'Jalankan Hermes Remote Bridge di background jika belum aktif, lalu kembalikan info pairing.',
+        'description': 'Start the Hermes Remote Bridge in the background if not already running, then return pairing details.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
     {
         'name': 'remote_pair_stop',
-        'description': 'Hentikan proses Hermes Remote Bridge yang aktif di komputer ini.',
+        'description': 'Stop the active Hermes Remote Bridge process on this computer.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
     {
         'name': 'remote_pair_autostart',
-        'description': 'Aktifkan atau matikan auto-start Hermes Remote Bridge saat komputer dinyalakan.',
+        'description': 'Enable or disable OS login auto-start for the Hermes Remote Bridge when the computer boots.',
         'parameters': {
             'type': 'object',
             'properties': {
                 'enabled': {
                     'type': 'boolean',
-                    'description': 'True untuk mengaktifkan auto-start saat komputer menyala, False untuk mematikan.',
+                    'description': 'True to install and enable auto-start on login, False to disable and remove it.',
                 },
             },
             'required': ['enabled'],
@@ -38,7 +38,7 @@ ALL = [
     },
     {
         'name': 'remote_pair_unpair',
-        'description': 'Putuskan pairing: hentikan bridge dan hapus kredensial agar semua HP harus pair ulang.',
+        'description': 'Revoke pairing: stop the bridge and delete stored host credentials so all paired phones must pair again.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
 ]

@@ -63,7 +63,7 @@ Or install **`rakasyau/hermes-remote/plugins/hermes-remote`** from **Hermes Desk
 hermes remote autostart on
 ```
 
-Or click **Aktifkan auto-start** inside the **Hermes Remote** panel in Hermes Desktop.
+Or click **Enable auto-start** inside the **Hermes Remote** panel in Hermes Desktop.
 
 Platform startup targets:
 - **Windows**: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Hermes_Remote_Bridge.vbs` + `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\HermesRemoteBridge`

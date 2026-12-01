@@ -68,5 +68,5 @@ def unpair():
 def qr_svg():
     svg = tools.qr_svg()
     if not svg:
-        return Response(status_code=503, content='Bridge belum aktif')
+        return Response(status_code=503, content='Bridge is not running')
     return Response(content=svg, media_type='image/svg+xml')

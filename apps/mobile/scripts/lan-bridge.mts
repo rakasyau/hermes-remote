@@ -99,7 +99,7 @@ class TicketMinter {
         if (!settled) {
           settled = true;
           this.teardown('hermes gateway tickets --serve timed out');
-          reject(new Error('hermes gateway tickets --serve tidak menjawab'));
+          reject(new Error('hermes gateway tickets --serve did not respond'));
         }
       }, 20000);
 
@@ -129,7 +129,7 @@ class TicketMinter {
           if (msg.ok && typeof msg.ticket === 'string' && msg.ticket) {
             waiter.resolve({ wsUrl: this.wsUrl, ticket: msg.ticket });
           } else {
-            waiter.reject(new Error(String(msg.error || msg.detail || 'gagal membuat ticket gateway')));
+            waiter.reject(new Error(String(msg.error || msg.detail || 'failed to mint gateway ticket')));
           }
         }
       });
@@ -153,7 +153,7 @@ class TicketMinter {
         clearTimeout(helloTimer);
         rl.close();
         this.lastCheck = { at: Date.now(), active: false };
-        const reason = `hermes gateway tickets keluar (${code ?? 'signal'})${stderrBuf ? `: ${stderrBuf.trim()}` : ''}`;
+        const reason = `hermes gateway tickets exited (${code ?? 'signal'})${stderrBuf ? `: ${stderrBuf.trim()}` : ''}`;
         if (!settled) {
           settled = true;
           this.teardown(reason);
@@ -183,7 +183,7 @@ class TicketMinter {
   }
 
   async ensureReady(): Promise<string> {
-    if (this.closed) throw new Error('bridge sudah ditutup');
+    if (this.closed) throw new Error('bridge is closed');
     if (this.child && this.wsUrl) return this.wsUrl;
     if (this.recoverPromise) return this.recoverPromise;
 
@@ -207,17 +207,17 @@ class TicketMinter {
   async mint(): Promise<{ wsUrl: string; ticket: string }> {
     await this.ensureReady();
     if (!this.child || !this.child.stdin.writable) {
-      this.teardown('ticket minter tidak siap');
+      this.teardown('ticket minter not ready');
       await this.ensureReady();
     }
     const child = this.child;
-    if (!child) throw new Error('ticket minter gagal dimulai');
+    if (!child) throw new Error('failed to start ticket minter');
 
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiters.delete(id);
-        reject(new Error('timeout menunggu ticket dari hermes'));
+        reject(new Error('timed out waiting for ticket from hermes'));
       }, 15000);
       this.waiters.set(id, { resolve, reject, timer });
       try {
@@ -225,7 +225,7 @@ class TicketMinter {
       } catch (err) {
         this.waiters.delete(id);
         clearTimeout(timer);
-        this.teardown('gagal menulis ke ticket minter');
+        this.teardown('failed to write to ticket minter');
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
@@ -659,7 +659,7 @@ export async function startBridge(options?: {
       if (recent.length >= 5) {
         pairAttempts.set(ip, recent);
         res.writeHead(429, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Terlalu banyak percobaan' }));
+        res.end(JSON.stringify({ error: 'Too many attempts' }));
         return;
       }
 
@@ -677,7 +677,7 @@ export async function startBridge(options?: {
         recent.push(now);
         pairAttempts.set(ip, recent);
         res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Kode pairing salah' }));
+        res.end(JSON.stringify({ error: 'Invalid pairing code' }));
         return;
       }
 
@@ -709,7 +709,7 @@ export async function startBridge(options?: {
       } catch (e) {
         minter.reset();
         res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Hermes gateway belum siap' }));
+        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Hermes gateway is not ready' }));
         return;
       }
 
@@ -744,7 +744,7 @@ export async function startBridge(options?: {
           return;
         }
         const stat = fs.statSync(target);
-        if (!stat.isDirectory()) throw new Error('Bukan folder');
+        if (!stat.isDirectory()) throw new Error('Not a directory');
         const entries = fs.readdirSync(target, { withFileTypes: true })
           .filter((e) => e.isDirectory())
           .map((e) => ({ name: e.name, path: path.join(target, e.name), isDir: true }))
@@ -760,7 +760,7 @@ export async function startBridge(options?: {
         }));
       } catch (e) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Folder tidak bisa dibuka' }));
+        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Unable to open directory' }));
       }
       return;
     }
@@ -791,7 +791,7 @@ export async function startBridge(options?: {
       stream.on('error', () => {
         if (!res.headersSent) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Gagal membaca file gambar' }));
+          res.end(JSON.stringify({ error: 'Failed to read image file' }));
         } else {
           res.destroy();
         }
@@ -811,7 +811,7 @@ export async function startBridge(options?: {
         const parent = path.resolve(String(body?.parent || os.homedir()));
         const name = String(body?.name || '').trim();
         if (!name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
-          throw new Error('Nama folder tidak valid');
+          throw new Error('Invalid folder name');
         }
         const target = path.join(parent, name);
         fs.mkdirSync(target, { recursive: false });
@@ -819,7 +819,7 @@ export async function startBridge(options?: {
         res.end(JSON.stringify({ ok: true, path: target }));
       } catch (e) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Gagal membuat folder' }));
+        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Failed to create folder' }));
       }
       return;
     }
@@ -835,9 +835,9 @@ export async function startBridge(options?: {
         const rawName = String(body?.name || 'file').replace(/[\\/]/g, '_').slice(0, 120) || 'file';
         const mime = String(body?.mime || 'application/octet-stream');
         const base64 = String(body?.dataBase64 || '');
-        if (!base64) throw new Error('File kosong');
+        if (!base64) throw new Error('Empty file');
         const bytes = Buffer.from(base64, 'base64');
-        if (bytes.length > 12 * 1024 * 1024) throw new Error('File melebihi 12 MB');
+        if (bytes.length > 12 * 1024 * 1024) throw new Error('File exceeds 12 MB');
         const day = new Date().toISOString().slice(0, 10);
         const dir = path.join(os.homedir(), '.hermes', 'remote-uploads', day, crypto.randomBytes(6).toString('hex'));
         fs.mkdirSync(dir, { recursive: true });
@@ -847,7 +847,7 @@ export async function startBridge(options?: {
         res.end(JSON.stringify({ ok: true, path: target, name: rawName, mime, size: bytes.length }));
       } catch (e) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Gagal mengunggah file' }));
+        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Failed to upload file' }));
       }
       return;
     }
@@ -880,16 +880,16 @@ export async function startBridge(options?: {
         `<!doctype html><html><head><meta charset="utf-8"><title>Hermes Remote Pairing</title></head>` +
         `<body style="background:#0D1015;color:#E7EAF0;font-family:system-ui,sans-serif;max-width:560px;margin:40px auto;padding:20px;text-align:center">` +
         `<h1 style="color:#E7EAF0;margin-bottom:6px;font-size:22px;font-weight:600">Hermes Remote Pairing</h1>` +
-        `<p style="color:#98A2B3;margin-top:0;font-size:13px">Host: <b>${escapeHtml(os.hostname())}</b> &middot; Pindai sekali, aktif permanen</p>` +
+        `<p style="color:#98A2B3;margin-top:0;font-size:13px">Host: <b>${escapeHtml(os.hostname())}</b> &middot; Scan once, stays paired permanently</p>` +
         `<div style="display:inline-block;padding:14px;background:#FFFFFF;border-radius:14px;margin:16px 0">${svg}</div>` +
         `<div style="background:#151A21;border:1px solid #262D38;border-radius:12px;padding:16px;text-align:left;margin-top:12px">` +
-        `<div style="color:#98A2B3;font-size:12px;font-weight:600">Kode Wi-Fi / LAN (satu jaringan)</div>` +
+        `<div style="color:#98A2B3;font-size:12px;font-weight:600">Wi-Fi / LAN code (same network)</div>` +
         `<div style="color:#4C8DFF;font-size:24px;font-weight:700;letter-spacing:2px;font-family:monospace;margin:4px 0 12px">${escapeHtml(lanCode)}</div>` +
         (directCode
-          ? `<div style="color:#98A2B3;font-size:12px;font-weight:600">Kode lintas jaringan (Tailscale / subnet beda)</div>` +
+          ? `<div style="color:#98A2B3;font-size:12px;font-weight:600">Cross-network code (Tailscale / different subnet)</div>` +
             `<div style="color:#E7EAF0;font-size:20px;font-weight:700;letter-spacing:1.5px;font-family:monospace;margin:4px 0 12px">${escapeHtml(directCode)}</div>`
           : '') +
-        `<div style="color:#98A2B3;font-size:12px;font-weight:600">Jalur terdeteksi</div>` +
+        `<div style="color:#98A2B3;font-size:12px;font-weight:600">Detected endpoints</div>` +
         `<ul style="padding-left:18px;margin:6px 0 0;color:#E7EAF0;font-size:13px">${urls.map((u) => `<li>${escapeHtml(u)}</li>`).join('')}</ul>` +
         `</div></body></html>`,
       );
@@ -900,10 +900,10 @@ export async function startBridge(options?: {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(
         '<!doctype html><html><body style="background:#0D1015;color:#E7EAF0;font-family:system-ui,sans-serif;padding:24px">' +
-        '<h2 style="color:#4C8DFF;font-weight:600">Hermes Remote Bridge aktif</h2>' +
-        '<p style="color:#98A2B3">Buka <code style="color:#E7EAF0">http://127.0.0.1:' +
+        '<h2 style="color:#4C8DFF;font-weight:600">Hermes Remote Bridge is running</h2>' +
+        '<p style="color:#98A2B3">Open <code style="color:#E7EAF0">http://127.0.0.1:' +
         boundPort +
-        '/pair-local</code> di komputer host ini untuk melihat QR Code &amp; Kode Pairing.</p>' +
+        '/pair-local</code> on this host computer to view the pairing QR code &amp; pairing codes.</p>' +
         '</body></html>',
       );
       return;
@@ -1095,25 +1095,25 @@ async function printPairingBanner(params: {
 
   console.log('\n=== Hermes Remote Bridge ===');
   console.log(`Host        : ${os.hostname()} (${state.hostId})`);
-  console.log(`Status      : ${running ? `aktif di port ${port}` : `siap (port ${port})`}`);
-  console.log('Masa berlaku: PERMANEN (sekali pair, tidak kedaluwarsa; reset dengan --new-token)');
-  console.log('\nJalur Jaringan Terdeteksi:');
+  console.log(`Status      : ${running ? `running on port ${port}` : `ready (port ${port})`}`);
+  console.log('Validity    : PERMANENT (pair once, never expires; rotate with --new-token)');
+  console.log('\nDetected Network Endpoints:');
   for (const ep of endpoints) {
     console.log(`  - ${ep.label.padEnd(24)}: ${ep.url}`);
   }
 
-  console.log('\nScan QR Code ini dari aplikasi Hermes Remote (menu Tambah gateway -> Scan QR):');
+  console.log('\nScan this QR code in the Hermes Remote app (Scan QR Code):');
   const qr = await QRCode.toString(pairLink, { type: 'terminal', small: true });
   console.log(qr);
 
-  console.log(`Kode Wi-Fi / LAN (8 kar)     : ${lanCode}`);
+  console.log(`Wi-Fi / LAN Code (8 chars)   : ${lanCode}`);
   if (directCode) {
-    console.log(`Kode Lintas Jaringan         : ${directCode}`);
+    console.log(`Cross-Network Code           : ${directCode}`);
   }
-  console.log(`QR Browser PC (lebih tajam)  : http://127.0.0.1:${port}/pair-local`);
-  console.log(`Link Pairing (opsional)      : ${pairLink}`);
-  console.log('\nJika pakai kabel USB tanpa Wi-Fi:');
-  console.log(`  adb reverse tcp:${port} tcp:${port}   lalu gunakan kode ${lanCode}\n`);
+  console.log(`Browser QR (sharper SVG)     : http://127.0.0.1:${port}/pair-local`);
+  console.log(`Pairing Link (optional)      : ${pairLink}`);
+  console.log('\nUsing a USB cable without shared Wi-Fi:');
+  console.log(`  adb reverse tcp:${port} tcp:${port}   then enter code ${lanCode}\n`);
 }
 
 const HKCU_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
@@ -1138,14 +1138,14 @@ function resolveHostImagePath(rawParam: string): { ok: true; path: string; mime:
     candidate = candidate.slice(1, -1).trim();
   }
   if (!candidate) {
-    return { ok: false, status: 400, error: 'Parameter path wajib diisi' };
+    return { ok: false, status: 400, error: 'Missing required path parameter' };
   }
 
   if (/^file:/i.test(candidate)) {
     try {
       candidate = fileURLToPath(candidate);
     } catch {
-      return { ok: false, status: 400, error: 'URI file tidak valid' };
+      return { ok: false, status: 400, error: 'Invalid file URI' };
     }
   } else if (candidate.startsWith('~/') || candidate.startsWith('~\\')) {
     candidate = path.join(os.homedir(), candidate.slice(2));
@@ -1154,25 +1154,25 @@ function resolveHostImagePath(rawParam: string): { ok: true; path: string; mime:
   const resolved = path.resolve(candidate);
   const segments = resolved.toLowerCase().split(/[\\/]+/).filter(Boolean);
   if (segments.some((seg) => seg === '.ssh' || seg === '.gnupg' || seg.startsWith('remote-bridge'))) {
-    return { ok: false, status: 403, error: 'Akses ke file sensitif ditolak' };
+    return { ok: false, status: 403, error: 'Access to sensitive path denied' };
   }
 
   const mime = IMAGE_MIME_BY_EXT[path.extname(resolved).toLowerCase()];
   if (!mime) {
-    return { ok: false, status: 403, error: 'Hanya file gambar yang diizinkan' };
+    return { ok: false, status: 403, error: 'Only image files are allowed' };
   }
 
   try {
     const stat = fs.statSync(resolved);
     if (!stat.isFile()) {
-      return { ok: false, status: 404, error: 'File gambar tidak ditemukan' };
+      return { ok: false, status: 404, error: 'Image file not found' };
     }
     if (stat.size > MAX_HOST_IMAGE_BYTES) {
-      return { ok: false, status: 413, error: 'Ukuran gambar melebihi batas 25 MB' };
+      return { ok: false, status: 413, error: 'Image exceeds 25 MB limit' };
     }
     return { ok: true, path: resolved, mime, size: stat.size };
   } catch {
-    return { ok: false, status: 404, error: 'File gambar tidak ditemukan' };
+    return { ok: false, status: 404, error: 'Image file not found' };
   }
 }
 const HKCU_RUN_VALUE = 'HermesRemoteBridge';
@@ -1323,7 +1323,7 @@ function installWindowsStartup(port: number) {
   const flags = nodeScriptFlags(scriptPath).join(' ');
   const cmd = `"${q(nodeExe)}" ${flags} "${q(scriptPath)}" --supervised --port ${port}`;
   const vbs = [
-    "' Hermes Remote Bridge - auto-start tersembunyi (supervised)",
+    "' Hermes Remote Bridge - hidden background auto-start (supervised)",
     'Option Explicit',
     'Dim sh, env',
     'Set sh = CreateObject("WScript.Shell")',
@@ -1356,14 +1356,14 @@ function installWindowsStartup(port: number) {
     if (fs.existsSync(stopMarkerFilePath())) fs.unlinkSync(stopMarkerFilePath());
   } catch {}
 
-  console.log(`✓ Auto-start Windows terpasang: ${vbsPath}`);
+  console.log(`✓ Windows auto-start installed: ${vbsPath}`);
   console.log(`  Registry Run: ${HKCU_RUN_KEY}\\${HKCU_RUN_VALUE}`);
   if (!activeSupervisor) {
-    console.log('  Menjalankan bridge supervised di background sekarang...');
+    console.log('  Starting supervised bridge in the background now...');
     const launcher = spawn('wscript.exe', ['//B', '//NoLogo', vbsPath], { detached: true, stdio: 'ignore' });
     launcher.unref();
   } else {
-    console.log(`✓ Bridge supervised sudah berjalan (supervisor PID ${activeSupervisor}).`);
+    console.log(`✓ Supervised bridge is already running (supervisor PID ${activeSupervisor}).`);
   }
 }
 
@@ -1413,7 +1413,7 @@ function installMacStartup(port: number) {
     execFileSync('launchctl', ['unload', plistPath], { stdio: 'ignore', timeout: 5000 });
   } catch {}
   execFileSync('launchctl', ['load', '-w', plistPath], { stdio: 'ignore', timeout: 8000 });
-  console.log(`✓ Auto-start macOS terpasang: ${plistPath}`);
+  console.log(`✓ macOS auto-start installed: ${plistPath}`);
 }
 
 function installLinuxStartup(port: number) {
@@ -1455,7 +1455,7 @@ function installLinuxStartup(port: number) {
   } catch {}
   execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore', timeout: 8000 });
   execFileSync('systemctl', ['--user', 'enable', '--now', LINUX_SERVICE_NAME], { stdio: 'ignore', timeout: 8000 });
-  console.log(`✓ Auto-start Linux systemd user terpasang: ${servicePath}`);
+  console.log(`✓ Linux systemd user auto-start installed: ${servicePath}`);
 }
 
 function installBridgeStartup(port: number) {
@@ -1466,7 +1466,7 @@ function installBridgeStartup(port: number) {
   } else if (process.platform === 'linux') {
     installLinuxStartup(port);
   } else {
-    throw new Error(`Auto-start belum didukung untuk platform: ${process.platform}`);
+    throw new Error(`Auto-start is not supported on platform: ${process.platform}`);
   }
 }
 
@@ -1486,9 +1486,9 @@ function uninstallBridgeStartup(port: number) {
     }
     if (fs.existsSync(vbsPath)) {
       fs.unlinkSync(vbsPath);
-      console.log(`✓ Auto-start Windows dihapus: ${vbsPath}`);
+      console.log(`✓ Windows auto-start removed: ${vbsPath}`);
     } else {
-      console.log('Auto-start Windows belum terpasang.');
+      console.log('Windows auto-start is not installed.');
     }
     stopRunningBridgeSync(port);
     return;
@@ -1501,9 +1501,9 @@ function uninstallBridgeStartup(port: number) {
     } catch {}
     if (fs.existsSync(plistPath)) {
       fs.unlinkSync(plistPath);
-      console.log(`✓ Auto-start macOS dihapus: ${plistPath}`);
+      console.log(`✓ macOS auto-start removed: ${plistPath}`);
     } else {
-      console.log('Auto-start macOS belum terpasang.');
+      console.log('macOS auto-start is not installed.');
     }
     stopRunningBridgeSync(port);
     return;
@@ -1517,16 +1517,16 @@ function uninstallBridgeStartup(port: number) {
     if (fs.existsSync(servicePath)) {
       fs.unlinkSync(servicePath);
       try { execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore', timeout: 8000 }); } catch {}
-      console.log(`✓ Auto-start Linux dihapus: ${servicePath}`);
+      console.log(`✓ Linux auto-start removed: ${servicePath}`);
     } else {
-      console.log('Auto-start Linux belum terpasang.');
+      console.log('Linux auto-start is not installed.');
     }
     stopRunningBridgeSync(port);
     return;
   }
 
   stopRunningBridgeSync(port);
-  console.log(`Auto-start belum didukung pada platform: ${process.platform}`);
+  console.log(`Auto-start is not supported on platform: ${process.platform}`);
 }
 
 function parseCliArgs(argv: string[]) {
@@ -1709,7 +1709,7 @@ if (isMain) {
     const bridge = await startBridge(opts);
     const state = loadOrCreateBridgeState({ explicitToken: opts.token });
     await printPairingBanner({ port: bridge.port, state, endpoints: bridge.urls, running: true });
-    console.log('Tekan Ctrl+C untuk berhenti.\n');
+    console.log('Press Ctrl+C to stop.\n');
 
     const shutdown = async () => {
       await bridge.close();
@@ -1723,7 +1723,7 @@ if (isMain) {
         const res = await fetch(`http://127.0.0.1:${opts.port}/health`);
         const health = await res.json() as { service?: string };
         if (health?.service === 'hermes-remote-bridge') {
-          console.log(`\n✓ Hermes Remote Bridge sudah berjalan di background (port ${opts.port}).`);
+          console.log(`\n✓ Hermes Remote Bridge is already running in the background (port ${opts.port}).`);
           const state = loadOrCreateBridgeState({
             explicitToken: opts.token,
             publicUrl: opts.publicUrl,

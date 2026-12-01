@@ -287,16 +287,16 @@ def remote_pair_info(args=None, **kwargs):
         if not health and auto_start:
             started = json.loads(remote_pair_start({}, **kwargs))
             if started.get('success'):
-                started['warning'] = '' if started.get('hermesActive') else 'Hermes gateway belum aktif di host'
+                started['warning'] = '' if started.get('hermesActive') else 'Local Hermes gateway is not running on this host'
                 return json.dumps(started, ensure_ascii=False)
             health = _http_json('/health')
         if not health:
             return json.dumps({
                 'success': False,
-                'error': 'Bridge belum aktif. Jalankan `hermes remote start` atau buka panel Remote di Desktop.',
+                'error': 'Bridge is not running. Run `hermes remote start` or open the Hermes Remote panel in Desktop.',
             }, ensure_ascii=False)
         info = _pair_details()
-        info['warning'] = '' if info['hermesActive'] else 'Hermes gateway belum aktif di host'
+        info['warning'] = '' if info['hermesActive'] else 'Local Hermes gateway is not running on this host'
         return _ok(**info)
     except Exception as exc:
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
@@ -313,7 +313,7 @@ def remote_pair_start(args=None, **kwargs):
         if not os.path.isfile(script_path):
             return json.dumps({
                 'success': False,
-                'error': 'Script bridge tidak ditemukan: %s' % script_path,
+                'error': 'Bridge script not found: %s' % script_path,
             }, ensure_ascii=False)
         try:
             if os.path.isfile(_stop_marker_path()):
@@ -338,7 +338,7 @@ def remote_pair_start(args=None, **kwargs):
         except FileNotFoundError:
             return json.dumps({
                 'success': False,
-                'error': 'Node.js >= 20 tidak ditemukan di PATH. Pasang Node.js lalu jalankan `hermes remote pair` lagi.',
+                'error': 'Node.js >= 20 was not found in PATH. Install Node.js and run `hermes remote pair` again.',
             }, ensure_ascii=False)
         for _ in range(20):
             health = _http_json('/health', timeout=1.0)
@@ -349,7 +349,7 @@ def remote_pair_start(args=None, **kwargs):
             time.sleep(0.5)
         return json.dumps({
             'success': False,
-            'error': 'Bridge tidak merespons dalam 10 detik setelah dijalankan.',
+            'error': 'Bridge did not respond within 10 seconds after starting.',
         }, ensure_ascii=False)
     except Exception as exc:
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
@@ -417,7 +417,7 @@ def remote_pair_autostart(args=None, **kwargs):
         if not os.path.isfile(script_path):
             return json.dumps({
                 'success': False,
-                'error': 'Script bridge tidak ditemukan: %s' % script_path,
+                'error': 'Bridge script not found: %s' % script_path,
             }, ensure_ascii=False)
         env = dict(os.environ)
         env['HERMES_HOME'] = _hermes_home()
@@ -436,7 +436,7 @@ def remote_pair_autostart(args=None, **kwargs):
         except FileNotFoundError:
             return json.dumps({
                 'success': False,
-                'error': 'Node.js >= 20 tidak ditemukan di PATH.',
+                'error': 'Node.js >= 20 was not found in PATH.',
             }, ensure_ascii=False)
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or '').strip() or ('exit code %d' % proc.returncode)
@@ -462,7 +462,7 @@ def remote_pair_unpair(args=None, **kwargs):
         return _ok(
             stopped=bool(stopped.get('stopped')),
             credentialsRemoved=removed,
-            note='HP perlu di-pair ulang. Matikan auto-start jika perlu dengan `hermes remote autostart off`.',
+            note='Paired phones will need to pair again. Run `hermes remote autostart off` if you also want to disable login auto-start.',
         )
     except Exception as exc:
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)

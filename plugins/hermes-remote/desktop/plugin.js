@@ -5,7 +5,7 @@ import { host, ROUTES_AREA, SIDEBAR_NAV_AREA } from '@hermes/plugin-sdk'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import { useCallback, useEffect, useState } from 'react'
 
-let _rest = () => { throw new Error('hermes-remote: backend belum terdaftar') }
+let _rest = () => { throw new Error('hermes-remote: backend not registered') }
 const api = (path, opts) => _rest(path, opts)
 
 function ActionButton({ children, onClick, disabled, tone = 'ghost' }) {
@@ -44,9 +44,9 @@ function CodeField({ label, value, onCopy }) {
         children: [
           jsx('code', { className: 'min-w-0 flex-1 truncate font-mono text-sm text-(--ui-accent)', children: value || '—' }),
           jsx('button', {
-            type: 'button', onClick: onCopy, disabled: !value, title: 'Salin',
+            type: 'button', onClick: onCopy, disabled: !value, title: 'Copy',
             className: 'shrink-0 rounded border border-(--ui-border) px-1.5 py-0.5 text-[0.6875rem] text-(--ui-text-secondary) hover:text-(--ui-text-primary) disabled:opacity-40',
-            children: 'Salin'
+            children: 'Copy'
           })
         ]
       })
@@ -79,20 +79,20 @@ function Panel() {
 
   const onStart = () => run('start', async () => {
     const result = await api('start', { method: 'POST', body: {}, timeoutMs: 30000 })
-    if (!result.success) throw new Error(result.error || 'Gagal menjalankan bridge')
+    if (!result.success) throw new Error(result.error || 'Failed to start bridge')
     await refresh()
   })
 
   const onStop = () => run('stop', async () => {
     const result = await api('stop', { method: 'POST', body: {}, timeoutMs: 15000 })
-    if (!result.success) throw new Error(result.error || 'Gagal menghentikan bridge')
+    if (!result.success) throw new Error(result.error || 'Failed to stop bridge')
     await refresh()
   })
 
   const onToggleAutostart = () => run('autostart', async () => {
     const nextEnabled = !(status && status.autostartInstalled)
     const result = await api('autostart', { method: 'POST', body: { enabled: nextEnabled }, timeoutMs: 25000 })
-    if (!result.success) throw new Error(result.error || 'Gagal mengubah auto-start')
+    if (!result.success) throw new Error(result.error || 'Failed to update auto-start')
     await refresh()
   })
 
@@ -100,7 +100,7 @@ function Panel() {
     if (!confirmUnpair) { setConfirmUnpair(true); return }
     run('unpair', async () => {
       const result = await api('unpair', { method: 'POST', body: {}, timeoutMs: 15000 })
-      if (!result.success) throw new Error(result.error || 'Gagal memutus pairing')
+      if (!result.success) throw new Error(result.error || 'Failed to revoke pairing')
       setConfirmUnpair(false)
       await refresh()
     })
@@ -122,17 +122,17 @@ function Panel() {
         className: 'rounded-lg border border-(--ui-border) border-t-2 border-t-(--ui-accent) bg-(--ui-surface-raised) px-4 py-4 shadow-sm',
         children: [
           jsx('div', { className: 'text-xs font-medium text-(--ui-accent)', children: 'Hermes Remote' }),
-          jsx('div', { className: 'mt-1 text-lg font-semibold text-(--ui-text-primary)', children: 'Pair HP dengan komputer ini' }),
-          jsx('div', { className: 'mt-1 text-xs text-(--ui-text-tertiary)', children: 'Scan sekali — kode berlaku permanen sampai pairing diputus.' })
+          jsx('div', { className: 'mt-1 text-lg font-semibold text-(--ui-text-primary)', children: 'Pair your phone with this computer' }),
+          jsx('div', { className: 'mt-1 text-xs text-(--ui-text-tertiary)', children: 'Scan once — credentials stay valid permanently until you unpair.' })
         ]
       }),
 
       jsxs('div', {
         className: 'mt-4 flex flex-wrap gap-2',
         children: [
-          jsx(StatusPill, { label: 'Bridge', value: online ? 'aktif' : 'mati', active: online }),
-          jsx(StatusPill, { label: 'Hermes', value: hermes ? 'aktif' : 'tidak aktif', active: hermes }),
-          jsx(StatusPill, { label: 'Auto-start', value: autostart ? 'aktif' : 'mati', active: autostart }),
+          jsx(StatusPill, { label: 'Bridge', value: online ? 'running' : 'stopped', active: online }),
+          jsx(StatusPill, { label: 'Hermes', value: hermes ? 'online' : 'offline', active: hermes }),
+          jsx(StatusPill, { label: 'Auto-start', value: autostart ? 'enabled' : 'disabled', active: autostart }),
           status && status.hostId
             ? jsx(StatusPill, { label: 'Host', value: String(status.hostId).slice(0, 12), active: false })
             : null
@@ -150,25 +150,25 @@ function Panel() {
               jsxs('div', {
                 className: 'flex flex-col gap-2',
                 children: [
-                  jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'QR pairing' }),
+                  jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'Pairing QR' }),
                   jsxs('div', {
                     className: 'flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-(--ui-border) bg-white p-3',
                     children: info && info.qrDataUrl
-                      ? jsx('img', { src: info.qrDataUrl, alt: 'QR pairing Hermes Remote', className: 'h-full w-full object-contain' })
-                      : jsx('span', { className: 'text-xs text-neutral-500', children: busy === 'status' ? 'Memuat QR…' : 'QR tidak tersedia' })
+                      ? jsx('img', { src: info.qrDataUrl, alt: 'Hermes Remote pairing QR', className: 'h-full w-full object-contain' })
+                      : jsx('span', { className: 'text-xs text-neutral-500', children: busy === 'status' ? 'Loading QR…' : 'QR unavailable' })
                   })
                 ]
               }),
               jsxs('div', {
                 className: 'flex flex-col gap-3',
                 children: [
-                  jsx(CodeField, { label: 'Kode Wi-Fi / LAN (8 karakter)', value: info && info.lanCode, onCopy: () => copy(info && info.lanCode) }),
-                  jsx(CodeField, { label: 'Kode lintas jaringan (15/18 karakter)', value: info && info.directCode, onCopy: () => copy(info && info.directCode) }),
+                  jsx(CodeField, { label: 'Wi-Fi / LAN code (8 chars)', value: info && info.lanCode, onCopy: () => copy(info && info.lanCode) }),
+                  jsx(CodeField, { label: 'Cross-network code (15/18 chars)', value: info && info.directCode, onCopy: () => copy(info && info.directCode) }),
                   info && info.urls && info.urls.length
                     ? jsxs('div', {
                         className: 'flex flex-col gap-1',
                         children: [
-                          jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'Jalur terdeteksi' }),
+                          jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'Detected endpoints' }),
                           ...info.urls.map((url) => jsx('div', { key: url, className: 'truncate font-mono text-[0.6875rem] text-(--ui-text-secondary)', title: String(url), children: String(url) }))
                         ]
                       })
@@ -180,22 +180,22 @@ function Panel() {
               })
             ]
           })
-        : jsx('p', { className: 'mt-4 text-xs text-(--ui-text-tertiary)', children: 'Jalankan bridge untuk menampilkan QR dan kode pairing.' }),
+        : jsx('p', { className: 'mt-4 text-xs text-(--ui-text-tertiary)', children: 'Start the bridge to display the pairing QR code and codes.' }),
 
       jsxs('div', {
         className: 'mt-5 flex flex-wrap gap-2 border-t border-(--ui-border) pt-4',
         children: [
-          online ? null : jsx(ActionButton, { tone: 'primary', disabled: busy !== '', onClick: onStart, children: busy === 'start' ? 'Menjalankan…' : 'Jalankan bridge' }),
-          jsx(ActionButton, { disabled: busy !== '', onClick: refresh, children: busy === 'status' ? 'Mengecek…' : 'Cek ulang' }),
-          jsx(ActionButton, { disabled: busy !== '', onClick: onToggleAutostart, children: busy === 'autostart' ? 'Menyimpan…' : (autostart ? 'Matikan auto-start' : 'Aktifkan auto-start') }),
-          online ? jsx(ActionButton, { tone: 'danger', disabled: busy !== '', onClick: onStop, children: busy === 'stop' ? 'Menghentikan…' : 'Stop bridge' }) : null,
-          jsx(ActionButton, { tone: 'danger', disabled: busy !== '', onClick: onUnpair, children: confirmUnpair ? (busy === 'unpair' ? 'Memutus…' : 'Yakin putuskan pairing?') : 'Putuskan pairing' })
+          online ? null : jsx(ActionButton, { tone: 'primary', disabled: busy !== '', onClick: onStart, children: busy === 'start' ? 'Starting…' : 'Start bridge' }),
+          jsx(ActionButton, { disabled: busy !== '', onClick: refresh, children: busy === 'status' ? 'Refreshing…' : 'Refresh' }),
+          jsx(ActionButton, { disabled: busy !== '', onClick: onToggleAutostart, children: busy === 'autostart' ? 'Saving…' : (autostart ? 'Disable auto-start' : 'Enable auto-start') }),
+          online ? jsx(ActionButton, { tone: 'danger', disabled: busy !== '', onClick: onStop, children: busy === 'stop' ? 'Stopping…' : 'Stop bridge' }) : null,
+          jsx(ActionButton, { tone: 'danger', disabled: busy !== '', onClick: onUnpair, children: confirmUnpair ? (busy === 'unpair' ? 'Revoking…' : 'Confirm unpair?') : 'Unpair all phones' })
         ]
       }),
 
       jsx('p', {
         className: 'mt-3 text-[0.6875rem] leading-relaxed text-(--ui-text-tertiary)',
-        children: 'Stop bridge hanya menghentikan proses. Putuskan pairing menghapus kredensial host — semua HP harus scan ulang. Jika auto-start terpasang, bridge aktif lagi saat komputer dinyalakan.'
+        children: 'Stop bridge stops the local process only. Unpair all phones deletes host credentials so every paired phone must scan again. When auto-start is enabled, the bridge launches automatically on login.'
       })
     ]
   })

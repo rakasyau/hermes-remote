@@ -34,15 +34,15 @@ def register(ctx):
 
     ctx.register_cli_command(
         name='remote',
-        help='Pair HP dengan Hermes Desktop (QR, kode unik, status bridge)',
+        help='Pair a phone with Hermes Desktop (QR code, pairing codes, bridge & auto-start)',
         setup_fn=_setup_argparse,
         handler_fn=_cli_handler,
     )
     ctx.register_command(
         name='remote',
         handler=_slash_handler,
-        description='Status/pairing HP Hermes Remote',
-        args_hint='status|pair|start',
+        description='Hermes Remote phone pairing & bridge status',
+        args_hint='status|pair|start|stop|autostart|unpair',
     )
 
     skills_dir = Path(__file__).parent / 'skills'
@@ -63,37 +63,37 @@ def register(ctx):
 # ── `hermes remote …` ───────────────────────────────────────────────────────
 def _setup_argparse(subparser):
     subs = subparser.add_subparsers(dest='remote_command')
-    subs.add_parser('status', help='Cek status bridge, gateway & auto-start')
-    subs.add_parser('pair', help='Mulai bridge otomatis & tampilkan QR + kode pairing')
-    subs.add_parser('start', help='Jalankan bridge di background')
-    subs.add_parser('stop', help='Hentikan bridge')
-    autostart_p = subs.add_parser('autostart', help='Aktifkan/matikan auto-start saat komputer dinyalakan')
+    subs.add_parser('status', help='Check bridge, Hermes gateway, and auto-start status')
+    subs.add_parser('pair', help='Start bridge automatically and print QR + pairing codes')
+    subs.add_parser('start', help='Start the supervised bridge in the background')
+    subs.add_parser('stop', help='Stop the running bridge')
+    autostart_p = subs.add_parser('autostart', help='Enable or disable OS login auto-start')
     autostart_p.add_argument('state', nargs='?', choices=['on', 'off', 'status'], default='status')
-    subs.add_parser('unpair', help='Putuskan pairing & hapus kredensial')
+    subs.add_parser('unpair', help='Revoke pairing and delete host credentials')
     subparser.set_defaults(func=_cli_handler)
 
 
 def _format(result):
     data = json.loads(result)
     if not data.get('success'):
-        return 'Gagal: ' + str(data.get('error', 'unknown'))
+        return 'Error: ' + str(data.get('error', 'unknown'))
     lines = ['Hermes Remote']
     if 'bridgeRunning' in data:
-        lines.append('Bridge   : ' + ('aktif' if data['bridgeRunning'] else 'mati'))
-        lines.append('Hermes   : ' + ('aktif' if data.get('hermesActive') else 'tidak aktif'))
-        lines.append('Host     : ' + str(data.get('hostId') or '-'))
+        lines.append('Bridge    : ' + ('running' if data['bridgeRunning'] else 'stopped'))
+        lines.append('Hermes    : ' + ('online' if data.get('hermesActive') else 'offline'))
+        lines.append('Host      : ' + str(data.get('hostId') or '-'))
     if 'autostartInstalled' in data:
-        lines.append('Auto-start: ' + ('aktif' if data['autostartInstalled'] else 'mati'))
+        lines.append('Auto-start: ' + ('enabled' if data['autostartInstalled'] else 'disabled'))
     if 'lanCode' in data:
-        lines.append('Kode LAN : ' + str(data.get('lanCode') or '-'))
-        lines.append('Kode jarak jauh: ' + str(data.get('directCode') or '-'))
+        lines.append('LAN code  : ' + str(data.get('lanCode') or '-'))
+        lines.append('Direct    : ' + str(data.get('directCode') or '-'))
         for url in data.get('urls') or []:
-            lines.append('  jalur: ' + str(url))
-        lines.append('QR       : http://127.0.0.1:8765/pair-local')
+            lines.append('  endpoint: ' + str(url))
+        lines.append('QR        : http://127.0.0.1:8765/pair-local')
         if data.get('warning'):
-            lines.append('Catatan  : ' + data['warning'])
+            lines.append('Note      : ' + data['warning'])
     if 'started' in data:
-        lines.append('Start    : ' + ('dijalankan' if data['started'] else 'sudah aktif'))
+        lines.append('Start     : ' + ('started' if data['started'] else 'already running'))
     return '\n'.join(lines)
 
 
@@ -113,7 +113,7 @@ def _cli_handler(args):
         print(_format(tools.remote_pair_start({})))
     elif cmd == 'stop':
         result = json.loads(tools.remote_pair_stop({}))
-        print('Bridge dihentikan.' if result.get('stopped') else 'Bridge tidak sedang aktif.')
+        print('Bridge stopped.' if result.get('stopped') else 'Bridge is not running.')
     elif cmd == 'autostart':
         state = getattr(args, 'state', 'status')
         if state == 'status':
@@ -122,22 +122,22 @@ def _cli_handler(args):
             enabled = state == 'on'
             result = json.loads(tools.remote_pair_autostart({'enabled': enabled}))
             if not result.get('success'):
-                print('Gagal: ' + str(result.get('error', 'unknown')))
+                print('Error: ' + str(result.get('error', 'unknown')))
             else:
-                print('Auto-start ' + ('diaktifkan.' if result.get('autostartInstalled') else 'dimatikan.'))
+                print('Auto-start ' + ('enabled.' if result.get('autostartInstalled') else 'disabled.'))
     elif cmd == 'unpair':
         result = json.loads(tools.remote_pair_unpair({}))
-        print('Pairing diputus. Kredensial dihapus: ' + ('ya' if result.get('credentialsRemoved') else 'tidak ada'))
+        print('Pairing revoked. Credentials removed: ' + ('yes' if result.get('credentialsRemoved') else 'none found'))
         print(result.get('note', ''))
     else:
         print('hermes remote <command>\n\n'
-              '  status         cek bridge, gateway Hermes & auto-start\n'
-              '  pair           mulai bridge & tampilkan QR + kode pairing\n'
-              '  start          jalankan bridge di background\n'
-              '  stop           hentikan bridge\n'
-              '  autostart on   aktifkan auto-start saat komputer menyala\n'
-              '  autostart off  matikan auto-start\n'
-              '  unpair         putuskan pairing & hapus kredensial\n')
+              '  status         check bridge, Hermes gateway & auto-start status\n'
+              '  pair           start bridge & display QR + pairing codes\n'
+              '  start          start the supervised bridge in the background\n'
+              '  stop           stop the running bridge\n'
+              '  autostart on   enable auto-start when your computer boots\n'
+              '  autostart off  disable auto-start\n'
+              '  unpair         revoke pairing and delete host credentials\n')
     return None
 
 
@@ -147,21 +147,21 @@ def _slash_handler(raw_args='', **kwargs):
         return _format(tools.remote_pair_info({}))
     if cmd in ('start', 'run'):
         return _format(tools.remote_pair_start({}))
-    if cmd in ('stop', 'mati'):
+    if cmd == 'stop':
         result = json.loads(tools.remote_pair_stop({}))
-        return 'Bridge dihentikan.' if result.get('stopped') else 'Bridge tidak sedang aktif.'
+        return 'Bridge stopped.' if result.get('stopped') else 'Bridge is not running.'
     if cmd in ('autostart', 'autostart status'):
         return _format(tools.remote_pair_status({}))
-    if cmd in ('autostart on', 'autostart aktif'):
+    if cmd == 'autostart on':
         result = json.loads(tools.remote_pair_autostart({'enabled': True}))
-        return 'Auto-start diaktifkan.' if result.get('success') else ('Gagal: ' + str(result.get('error', 'unknown')))
-    if cmd in ('autostart off', 'autostart mati'):
+        return 'Auto-start enabled.' if result.get('success') else ('Error: ' + str(result.get('error', 'unknown')))
+    if cmd == 'autostart off':
         result = json.loads(tools.remote_pair_autostart({'enabled': False}))
-        return 'Auto-start dimatikan.' if result.get('success') else ('Gagal: ' + str(result.get('error', 'unknown')))
-    if cmd in ('unpair', 'putus', 'reset'):
+        return 'Auto-start disabled.' if result.get('success') else ('Error: ' + str(result.get('error', 'unknown')))
+    if cmd in ('unpair', 'reset'):
         result = json.loads(tools.remote_pair_unpair({}))
-        return ('Pairing diputus. Kredensial dihapus: '
-                + ('ya' if result.get('credentialsRemoved') else 'tidak ada'))
-    if cmd in ('status', 'cek', ''):
+        return ('Pairing revoked. Credentials removed: '
+                + ('yes' if result.get('credentialsRemoved') else 'none found'))
+    if cmd in ('status', 'check', ''):
         return _format(tools.remote_pair_status({}))
-    return 'Gunakan /remote status, /remote pair, /remote autostart on|off, atau /remote start'
+    return 'Usage: /remote status, /remote pair, /remote autostart on|off, /remote start, /remote stop, or /remote unpair'
