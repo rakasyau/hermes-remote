@@ -1,0 +1,21 @@
+{
+  "name": "hermes-remote-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/node-server.mjs",
+    "test": "node --test tests/relay.test.mjs",
+    "cf:typecheck": "tsc --project cloudflare/tsconfig.json"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "typescript": "^5.9.3"
+  }
+}

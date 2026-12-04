@@ -1,5 +1,5 @@
 name: hermes-remote
-version: 1.2.0
+version: 1.3.0
 description: "Pair your phone with Hermes Desktop in one step: bundled host bridge, QR / pairing code, OS auto-start, and multi-network failover."
 author: rakasyau
 manifest_version: 2
@@ -13,6 +13,7 @@ provides_tools:
   - remote_pair_start
   - remote_pair_stop
   - remote_pair_autostart
+  - remote_pair_relay
   - remote_pair_unpair
 python_dependencies: []
 config_schema:
@@ -21,3 +22,8 @@ config_schema:
     default: ""
     label: "Optional custom apps/mobile override"
     description: "Optional path to apps/mobile when developing from source. Leave blank to run the standalone bridge bundled inside the plugin."
+  relay_url:
+    type: str
+    default: ""
+    label: "Relay URL"
+    description: "Optional outbound relay endpoint for encrypted connections across networks."

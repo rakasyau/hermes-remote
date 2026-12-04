@@ -822,7 +822,7 @@ var require_galois_field = __commonJS({
     exports.exp = /* @__PURE__ */ __name(function exp(n) {
       return EXP_TABLE[n];
     }, "exp");
-    exports.mul = /* @__PURE__ */ __name(function mul(x, y) {
+    exports.mul = /* @__PURE__ */ __name(function mul3(x, y) {
       if (x === 0 || y === 0) return 0;
       return EXP_TABLE[LOG_TABLE[x] + LOG_TABLE[y]];
     }, "mul");
@@ -833,7 +833,7 @@ var require_galois_field = __commonJS({
 var require_polynomial = __commonJS({
   "node_modules/qrcode/lib/core/polynomial.js"(exports) {
     var GF = require_galois_field();
-    exports.mul = /* @__PURE__ */ __name(function mul(p1, p2) {
+    exports.mul = /* @__PURE__ */ __name(function mul3(p1, p2) {
       const coeff = new Uint8Array(p1.length + p2.length - 1);
       for (let i = 0; i < p1.length; i++) {
         for (let j = 0; j < p2.length; j++) {
@@ -4678,10 +4678,10 @@ var require_buffer_util = __commonJS({
     var {
       types: { isAnyArrayBuffer }
     } = __require("util");
-    var { EMPTY_BUFFER } = require_constants2();
+    var { EMPTY_BUFFER: EMPTY_BUFFER2 } = require_constants2();
     var FastBuffer = Buffer[Symbol.species];
     function concat(list, totalLength) {
-      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 0) return EMPTY_BUFFER2;
       if (list.length === 1) return list[0];
       const target = Buffer.allocUnsafe(totalLength);
       let offset = 0;
@@ -5416,7 +5416,7 @@ var require_receiver = __commonJS({
     var PerMessageDeflate2 = require_permessage_deflate();
     var {
       BINARY_TYPES,
-      EMPTY_BUFFER,
+      EMPTY_BUFFER: EMPTY_BUFFER2,
       kStatusCode,
       kWebSocket
     } = require_constants2();
@@ -5822,7 +5822,7 @@ var require_receiver = __commonJS({
        * @private
        */
       getData(cb) {
-        let data = EMPTY_BUFFER;
+        let data = EMPTY_BUFFER2;
         if (this._payloadLength) {
           if (this._bufferedBytes < this._payloadLength) {
             this._loop = false;
@@ -5967,7 +5967,7 @@ var require_receiver = __commonJS({
         if (this._opcode === 8) {
           if (data.length === 0) {
             this._loop = false;
-            this.emit("conclude", 1005, EMPTY_BUFFER);
+            this.emit("conclude", 1005, EMPTY_BUFFER2);
             this.end();
           } else {
             const code = data.readUInt16BE(0);
@@ -6055,7 +6055,7 @@ var require_sender = __commonJS({
       types: { isUint8Array }
     } = __require("util");
     var PerMessageDeflate2 = require_permessage_deflate();
-    var { EMPTY_BUFFER, kWebSocket, NOOP } = require_constants2();
+    var { EMPTY_BUFFER: EMPTY_BUFFER2, kWebSocket, NOOP } = require_constants2();
     var { isBlob, isValidStatusCode } = require_validation();
     var { mask: applyMask, toBuffer } = require_buffer_util();
     var kByteLength = /* @__PURE__ */ Symbol("kByteLength");
@@ -6198,7 +6198,7 @@ var require_sender = __commonJS({
       close(code, data, mask, cb) {
         let buf;
         if (code === void 0) {
-          buf = EMPTY_BUFFER;
+          buf = EMPTY_BUFFER2;
         } else if (typeof code !== "number" || !isValidStatusCode(code)) {
           throw new TypeError("First argument must be a valid error code number");
         } else if (data === void 0 || !data.length) {
@@ -6964,7 +6964,7 @@ var require_websocket = __commonJS({
     var {
       BINARY_TYPES,
       CLOSE_TIMEOUT,
-      EMPTY_BUFFER,
+      EMPTY_BUFFER: EMPTY_BUFFER2,
       GUID,
       kForOnEventAttribute,
       kListener,
@@ -6998,7 +6998,7 @@ var require_websocket = __commonJS({
         this._closeCode = 1006;
         this._closeFrameReceived = false;
         this._closeFrameSent = false;
-        this._closeMessage = EMPTY_BUFFER;
+        this._closeMessage = EMPTY_BUFFER2;
         this._closeTimer = null;
         this._errorEmitted = false;
         this._extensions = {};
@@ -7278,7 +7278,7 @@ var require_websocket = __commonJS({
           return;
         }
         if (mask === void 0) mask = !this._isServer;
-        this._sender.ping(data || EMPTY_BUFFER, mask, cb);
+        this._sender.ping(data || EMPTY_BUFFER2, mask, cb);
       }
       /**
        * Send a pong.
@@ -7305,7 +7305,7 @@ var require_websocket = __commonJS({
           return;
         }
         if (mask === void 0) mask = !this._isServer;
-        this._sender.pong(data || EMPTY_BUFFER, mask, cb);
+        this._sender.pong(data || EMPTY_BUFFER2, mask, cb);
       }
       /**
        * Resume the socket.
@@ -7357,7 +7357,7 @@ var require_websocket = __commonJS({
         if (!this._extensions[PerMessageDeflate2.extensionName]) {
           opts.compress = false;
         }
-        this._sender.send(data || EMPTY_BUFFER, opts, cb);
+        this._sender.send(data || EMPTY_BUFFER2, opts, cb);
       }
       /**
        * Forcibly close the connection.
@@ -7779,7 +7779,7 @@ var require_websocket = __commonJS({
       websocket._closeFrameReceived = true;
       websocket._closeCode = code;
       if (reason.length === 0) {
-        websocket._closeMessage = EMPTY_BUFFER;
+        websocket._closeMessage = EMPTY_BUFFER2;
       } else {
         websocket._closeMessage = Buffer.allocUnsafeSlow(reason.length);
         websocket._closeMessage.set(reason);
@@ -8492,6 +8492,1326 @@ var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 
+// node_modules/@noble/ciphers/utils.js
+function isBytes(a) {
+  return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" && "BYTES_PER_ELEMENT" in a && a.BYTES_PER_ELEMENT === 1;
+}
+__name(isBytes, "isBytes");
+var atitle = /* @__PURE__ */ __name((title) => title ? `"${title}" ` : "", "atitle");
+function abool(value, title = "") {
+  if (typeof value !== "boolean")
+    throw new TypeError(atitle(title) + "expected boolean, got type=" + typeof value);
+  return value;
+}
+__name(abool, "abool");
+function anumber(n, title = "") {
+  if (typeof n !== "number")
+    throw new TypeError(atitle(title) + "expected number, got " + typeof n);
+  if (!Number.isSafeInteger(n) || n < 0)
+    throw new RangeError(atitle(title) + "expected integer >= 0, got " + n);
+  return n;
+}
+__name(anumber, "anumber");
+function abytes(value, length, title = "") {
+  if (isBytes(value) && (length === void 0 || value.length === length))
+    return value;
+  if (length !== void 0)
+    anumber(length, "length");
+  const bytes = isBytes(value);
+  const ofLen = length !== void 0 ? ` of length ${length}` : "";
+  const got = bytes ? `length=${value.length}` : `type=${typeof value}`;
+  const message = atitle(title) + "expected Uint8Array" + ofLen + ", got " + got;
+  if (!bytes)
+    throw new TypeError(message);
+  throw new RangeError(message);
+}
+__name(abytes, "abytes");
+function aexists(instance, checkFinished = true) {
+  if (instance.destroyed)
+    throw new Error("hash was destroyed");
+  if (checkFinished && instance.finished)
+    throw new Error("digest() was already called");
+}
+__name(aexists, "aexists");
+function aoutput(out, instance) {
+  abytes(out, void 0, "output");
+  const min = instance.outputLen;
+  if (!(out.length >= min)) {
+    throw new RangeError('"output" expected length >= ' + min);
+  }
+}
+__name(aoutput, "aoutput");
+function aoutput32(out, instance) {
+  aoutput(out, instance);
+  if (!isAligned32(out))
+    throw new Error("invalid output, must be aligned");
+}
+__name(aoutput32, "aoutput32");
+function u8(arr) {
+  return new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+}
+__name(u8, "u8");
+function u32(arr) {
+  return new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
+}
+__name(u32, "u32");
+function clean(...arrays) {
+  for (let i = 0; i < arrays.length; i++) {
+    arrays[i].fill(0);
+  }
+}
+__name(clean, "clean");
+function createView(arr) {
+  return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+}
+__name(createView, "createView");
+var isLE = /* @__PURE__ */ (() => new Uint8Array(new Uint32Array([287454020]).buffer)[0] === 68)();
+function byteSwap(word) {
+  return word << 24 & 4278190080 | word << 8 & 16711680 | word >>> 8 & 65280 | word >>> 24 & 255;
+}
+__name(byteSwap, "byteSwap");
+var swap8IfBE = isLE ? (n) => n : (n) => byteSwap(n) >>> 0;
+function byteSwap32(arr) {
+  for (let i = 0; i < arr.length; i++) {
+    arr[i] = byteSwap(arr[i]);
+  }
+  return arr;
+}
+__name(byteSwap32, "byteSwap32");
+var swap32IfBE = isLE ? (u) => u : byteSwap32;
+function equalBytes(a, b) {
+  a = abytes(a);
+  b = abytes(b);
+  if (a.length !== b.length)
+    return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++)
+    diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+__name(equalBytes, "equalBytes");
+function wrapMacConstructor(keyLen, macCons, fromMsg) {
+  const mac = macCons;
+  const getArgs = fromMsg || (() => []);
+  const macC = /* @__PURE__ */ __name((msg, key) => mac(key, ...getArgs(msg)).update(msg).digest(), "macC");
+  const tmp = mac(new Uint8Array(keyLen), ...getArgs(new Uint8Array(0)));
+  macC.outputLen = tmp.outputLen;
+  macC.blockLen = tmp.blockLen;
+  macC.create = (key, ...args) => mac(key, ...args);
+  return macC;
+}
+__name(wrapMacConstructor, "wrapMacConstructor");
+var wrapCipher = /* @__PURE__ */ __name(/* @__NO_SIDE_EFFECTS__ */ (params, constructor) => {
+  function wrappedCipher(key, ...args) {
+    abytes(key, void 0, "key");
+    if (params.nonceLength !== void 0) {
+      const nonce = args[0];
+      abytes(nonce, params.varSizeNonce ? void 0 : params.nonceLength, "nonce");
+    }
+    const tagl = params.tagLength;
+    const aadStart = params.nonceLength !== void 0 ? 1 : 0;
+    if (!params.withAAD) {
+      for (let i = aadStart; i < args.length; i++)
+        if (isBytes(args[i]))
+          throw new Error("AAD not supported");
+    }
+    if (params.withAAD && args[aadStart] !== void 0)
+      abytes(args[aadStart], void 0, "AAD");
+    const cipher = constructor(key, ...args);
+    const checkOutput = /* @__PURE__ */ __name((fnLength, output) => {
+      if (output !== void 0) {
+        if (fnLength !== 2)
+          throw new Error("cipher output not supported");
+        abytes(output, void 0, "output");
+      }
+    }, "checkOutput");
+    let called = false;
+    const wrCipher = {
+      encrypt(data, output) {
+        if (called)
+          throw new Error("cannot encrypt() twice with same key + nonce");
+        called = true;
+        abytes(data, void 0, "data");
+        checkOutput(cipher.encrypt.length, output);
+        return cipher.encrypt(data, output);
+      },
+      decrypt(data, output) {
+        abytes(data, void 0, "data");
+        if (tagl && data.length < tagl)
+          throw new Error('"ciphertext" expected length >= tagLength=' + tagl);
+        checkOutput(cipher.decrypt.length, output);
+        return cipher.decrypt(data, output);
+      }
+    };
+    return wrCipher;
+  }
+  __name(wrappedCipher, "wrappedCipher");
+  Object.assign(wrappedCipher, params);
+  return wrappedCipher;
+}, "wrapCipher");
+function getOutput(expectedLength, out, onlyAligned = true) {
+  if (out === void 0)
+    return new Uint8Array(expectedLength);
+  abytes(out, expectedLength, "output");
+  if (onlyAligned && !isAligned32(out))
+    throw new Error("invalid output, must be aligned");
+  return out;
+}
+__name(getOutput, "getOutput");
+function u64Lengths(dataLength, aadLength, isLE2) {
+  anumber(dataLength);
+  anumber(aadLength);
+  abool(isLE2);
+  const num = new Uint8Array(16);
+  const view = createView(num);
+  view.setBigUint64(0, BigInt(aadLength), isLE2);
+  view.setBigUint64(8, BigInt(dataLength), isLE2);
+  return num;
+}
+__name(u64Lengths, "u64Lengths");
+function isAligned32(bytes) {
+  return bytes.byteOffset % 4 === 0;
+}
+__name(isAligned32, "isAligned32");
+function copyBytes(bytes) {
+  return Uint8Array.from(abytes(bytes));
+}
+__name(copyBytes, "copyBytes");
+
+// node_modules/@noble/ciphers/_polyval.js
+var BLOCK_SIZE = 16;
+var ZEROS16 = /* @__PURE__ */ new Uint8Array(16);
+var ZEROS32 = /* @__PURE__ */ u32(ZEROS16);
+var POLY = 225;
+var mul2 = /* @__PURE__ */ __name((s0, s1, s2, s3) => {
+  const hiBit = s3 & 1;
+  return {
+    s3: s2 << 31 | s3 >>> 1,
+    s2: s1 << 31 | s2 >>> 1,
+    s1: s0 << 31 | s1 >>> 1,
+    // NIST SP 800-38D §6.3 applies `V >> 1` and XORs R on carry. In this
+    // 4x32-bit split, R = 0xe1 || 0^120 lives in the top byte of s0.
+    s0: s0 >>> 1 ^ POLY << 24 & -(hiBit & 1)
+    // reduce % poly
+  };
+}, "mul2");
+var swapLE = /* @__PURE__ */ __name((n) => (n >>> 0 & 255) << 24 | (n >>> 8 & 255) << 16 | (n >>> 16 & 255) << 8 | n >>> 24 & 255 | 0, "swapLE");
+var estimateWindow = /* @__PURE__ */ __name((bytes) => {
+  if (bytes > 64 * 1024)
+    return 8;
+  if (bytes > 1024)
+    return 4;
+  return 2;
+}, "estimateWindow");
+var GHASH = class {
+  static {
+    __name(this, "GHASH");
+  }
+  blockLen = BLOCK_SIZE;
+  outputLen = BLOCK_SIZE;
+  s0 = 0;
+  s1 = 0;
+  s2 = 0;
+  s3 = 0;
+  finished = false;
+  destroyed = false;
+  t;
+  W;
+  windowSize;
+  // We select bits per window adaptively based on expectedLength
+  constructor(key, expectedLength) {
+    abytes(key, 16, "key");
+    key = copyBytes(key);
+    const kView = createView(key);
+    let k0 = kView.getUint32(0, false);
+    let k1 = kView.getUint32(4, false);
+    let k2 = kView.getUint32(8, false);
+    let k3 = kView.getUint32(12, false);
+    const doubles = [];
+    for (let i = 0; i < 128; i++) {
+      doubles.push({ s0: swapLE(k0), s1: swapLE(k1), s2: swapLE(k2), s3: swapLE(k3) });
+      ({ s0: k0, s1: k1, s2: k2, s3: k3 } = mul2(k0, k1, k2, k3));
+    }
+    const W = estimateWindow(expectedLength || 1024);
+    if (![1, 2, 4, 8].includes(W))
+      throw new Error("ghash: invalid window size, expected 2, 4 or 8");
+    this.W = W;
+    const bits = 128;
+    const windows = bits / W;
+    const windowSize = this.windowSize = 2 ** W;
+    const items = [];
+    for (let w = 0; w < windows; w++) {
+      for (let byte = 0; byte < windowSize; byte++) {
+        let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        for (let j = 0; j < W; j++) {
+          const bit = byte >>> W - j - 1 & 1;
+          if (!bit)
+            continue;
+          const { s0: d0, s1: d1, s2: d2, s3: d3 } = doubles[W * w + j];
+          s0 ^= d0, s1 ^= d1, s2 ^= d2, s3 ^= d3;
+        }
+        items.push({ s0, s1, s2, s3 });
+      }
+    }
+    this.t = items;
+  }
+  _updateBlock(s0, s1, s2, s3) {
+    s0 ^= this.s0, s1 ^= this.s1, s2 ^= this.s2, s3 ^= this.s3;
+    const { W, t, windowSize } = this;
+    let o0 = 0, o1 = 0, o2 = 0, o3 = 0;
+    const mask = (1 << W) - 1;
+    let w = 0;
+    for (const num of [s0, s1, s2, s3]) {
+      for (let bytePos = 0; bytePos < 4; bytePos++) {
+        const byte = num >>> 8 * bytePos & 255;
+        for (let bitPos = 8 / W - 1; bitPos >= 0; bitPos--) {
+          const bit = byte >>> W * bitPos & mask;
+          const { s0: e0, s1: e1, s2: e2, s3: e3 } = t[w * windowSize + bit];
+          o0 ^= e0, o1 ^= e1, o2 ^= e2, o3 ^= e3;
+          w += 1;
+        }
+      }
+    }
+    this.s0 = o0;
+    this.s1 = o1;
+    this.s2 = o2;
+    this.s3 = o3;
+  }
+  update(data) {
+    aexists(this);
+    abytes(data);
+    data = copyBytes(data);
+    const b32 = u32(data);
+    const blocks = Math.floor(data.length / BLOCK_SIZE);
+    const left = data.length % BLOCK_SIZE;
+    for (let i = 0; i < blocks; i++) {
+      this._updateBlock(swap8IfBE(b32[i * 4 + 0]), swap8IfBE(b32[i * 4 + 1]), swap8IfBE(b32[i * 4 + 2]), swap8IfBE(b32[i * 4 + 3]));
+    }
+    if (left) {
+      ZEROS16.set(data.subarray(blocks * BLOCK_SIZE));
+      this._updateBlock(swap8IfBE(ZEROS32[0]), swap8IfBE(ZEROS32[1]), swap8IfBE(ZEROS32[2]), swap8IfBE(ZEROS32[3]));
+      clean(ZEROS32);
+    }
+    return this;
+  }
+  destroy() {
+    this.destroyed = true;
+    const { t } = this;
+    for (const elm of t) {
+      elm.s0 = 0, elm.s1 = 0, elm.s2 = 0, elm.s3 = 0;
+    }
+  }
+  digestInto(out) {
+    aexists(this);
+    aoutput32(out, this);
+    this.finished = true;
+    const { s0, s1, s2, s3 } = this;
+    const o32 = u32(out);
+    o32[0] = s0;
+    o32[1] = s1;
+    o32[2] = s2;
+    o32[3] = s3;
+    if (!isLE)
+      swap32IfBE(o32.subarray(0, BLOCK_SIZE / 4));
+  }
+  digest() {
+    const res = new Uint8Array(BLOCK_SIZE);
+    this.digestInto(res);
+    this.destroy();
+    return res;
+  }
+};
+var ghash = /* @__PURE__ */ wrapMacConstructor(16, (key, expectedLength) => new GHASH(key, expectedLength), (msg) => [msg.length]);
+
+// node_modules/@noble/ciphers/aes.js
+var BLOCK_SIZE2 = 16;
+var BLOCK_SIZE32 = 4;
+var EMPTY_BLOCK = /* @__PURE__ */ new Uint8Array(BLOCK_SIZE2);
+var POLY2 = 283;
+function validateKeyLength(key) {
+  if (![16, 24, 32].includes(key.length))
+    throw new Error('"aes key" expected Uint8Array of length 16/24/32, got length=' + key.length);
+}
+__name(validateKeyLength, "validateKeyLength");
+function mul22(n) {
+  return n << 1 ^ POLY2 & -(n >> 7);
+}
+__name(mul22, "mul2");
+function mul(a, b) {
+  let res = 0;
+  for (; b > 0; b >>= 1) {
+    res ^= a & -(b & 1);
+    a = mul22(a);
+  }
+  return res;
+}
+__name(mul, "mul");
+var sbox = /* @__PURE__ */ (() => {
+  const t = new Uint8Array(256);
+  for (let i = 0, x = 1; i < 256; i++, x ^= mul22(x))
+    t[i] = x;
+  const box = new Uint8Array(256);
+  box[0] = 99;
+  for (let i = 0; i < 255; i++) {
+    let x = t[255 - i];
+    x |= x << 8;
+    box[t[i]] = (x ^ x >> 4 ^ x >> 5 ^ x >> 6 ^ x >> 7 ^ 99) & 255;
+  }
+  clean(t);
+  return box;
+})();
+var rotr32_8 = /* @__PURE__ */ __name((n) => n << 24 | n >>> 8, "rotr32_8");
+var rotl32_8 = /* @__PURE__ */ __name((n) => n << 8 | n >>> 24, "rotl32_8");
+function genTtable(sbox2, fn) {
+  if (sbox2.length !== 256)
+    throw new Error("wrong sbox length");
+  const T0 = new Uint32Array(256).map((_, j) => fn(sbox2[j]));
+  const T1 = T0.map(rotl32_8);
+  const T2 = T1.map(rotl32_8);
+  const T3 = T2.map(rotl32_8);
+  const T01 = new Uint32Array(256 * 256);
+  const T23 = new Uint32Array(256 * 256);
+  const sbox22 = new Uint16Array(256 * 256);
+  for (let i = 0; i < 256; i++) {
+    for (let j = 0; j < 256; j++) {
+      const idx = i * 256 + j;
+      T01[idx] = T0[i] ^ T1[j];
+      T23[idx] = T2[i] ^ T3[j];
+      sbox22[idx] = sbox2[i] << 8 | sbox2[j];
+    }
+  }
+  return { sbox: sbox2, sbox2: sbox22, T0, T1, T2, T3, T01, T23 };
+}
+__name(genTtable, "genTtable");
+var tableEncoding = /* @__PURE__ */ genTtable(sbox, (s) => mul(s, 3) << 24 | s << 16 | s << 8 | mul(s, 2));
+var xPowers = /* @__PURE__ */ (() => {
+  const p = new Uint8Array(16);
+  for (let i = 0, x = 1; i < 16; i++, x = mul22(x))
+    p[i] = x;
+  return p;
+})();
+function expandKeyLE(key) {
+  abytes(key);
+  const len = key.length;
+  validateKeyLength(key);
+  const { sbox2 } = tableEncoding;
+  const toClean = [];
+  if (!isLE || !isAligned32(key))
+    toClean.push(key = copyBytes(key));
+  const k32 = swap32IfBE(u32(key));
+  const Nk = k32.length;
+  const subByte = /* @__PURE__ */ __name((n) => applySbox(sbox2, n, n, n, n), "subByte");
+  const xk = new Uint32Array(len + 28);
+  xk.set(k32);
+  for (let i = Nk; i < xk.length; i++) {
+    let t = xk[i - 1];
+    if (i % Nk === 0)
+      t = subByte(rotr32_8(t)) ^ xPowers[i / Nk - 1];
+    else if (Nk > 6 && i % Nk === 4)
+      t = subByte(t);
+    xk[i] = xk[i - Nk] ^ t;
+  }
+  clean(...toClean);
+  return xk;
+}
+__name(expandKeyLE, "expandKeyLE");
+function apply0123(T01, T23, s0, s1, s2, s3) {
+  return T01[s0 << 8 & 65280 | s1 >>> 8 & 255] ^ T23[s2 >>> 8 & 65280 | s3 >>> 24 & 255];
+}
+__name(apply0123, "apply0123");
+function applySbox(sbox2, s0, s1, s2, s3) {
+  return sbox2[s0 & 255 | s1 & 65280] | sbox2[s2 >>> 16 & 255 | s3 >>> 16 & 65280] << 16;
+}
+__name(applySbox, "applySbox");
+function encrypt(xk, s0, s1, s2, s3) {
+  const { sbox2, T01, T23 } = tableEncoding;
+  let k = 0;
+  s0 ^= xk[k++], s1 ^= xk[k++], s2 ^= xk[k++], s3 ^= xk[k++];
+  const rounds = xk.length / 4 - 2;
+  for (let i = 0; i < rounds; i++) {
+    const t02 = xk[k++] ^ apply0123(T01, T23, s0, s1, s2, s3);
+    const t12 = xk[k++] ^ apply0123(T01, T23, s1, s2, s3, s0);
+    const t22 = xk[k++] ^ apply0123(T01, T23, s2, s3, s0, s1);
+    const t32 = xk[k++] ^ apply0123(T01, T23, s3, s0, s1, s2);
+    s0 = t02, s1 = t12, s2 = t22, s3 = t32;
+  }
+  const t0 = xk[k++] ^ applySbox(sbox2, s0, s1, s2, s3);
+  const t1 = xk[k++] ^ applySbox(sbox2, s1, s2, s3, s0);
+  const t2 = xk[k++] ^ applySbox(sbox2, s2, s3, s0, s1);
+  const t3 = xk[k++] ^ applySbox(sbox2, s3, s0, s1, s2);
+  return { s0: t0, s1: t1, s2: t2, s3: t3 };
+}
+__name(encrypt, "encrypt");
+function ctr32(xk, isLE2, nonce, src, dst) {
+  abytes(nonce, BLOCK_SIZE2, "nonce");
+  abytes(src);
+  dst = getOutput(src.length, dst);
+  const ctr = nonce;
+  const c32 = u32(ctr);
+  const view = createView(ctr);
+  const src32 = u32(src);
+  const dst32 = u32(dst);
+  const ctrPos = isLE2 ? 0 : 12;
+  const srcLen = src.length;
+  let ctrNum = view.getUint32(ctrPos, isLE2);
+  for (let i = 0; i + 4 <= src32.length; i += 4) {
+    const { s0, s1, s2, s3 } = encrypt(xk, swap8IfBE(c32[0]), swap8IfBE(c32[1]), swap8IfBE(c32[2]), swap8IfBE(c32[3]));
+    dst32[i + 0] = src32[i + 0] ^ swap8IfBE(s0);
+    dst32[i + 1] = src32[i + 1] ^ swap8IfBE(s1);
+    dst32[i + 2] = src32[i + 2] ^ swap8IfBE(s2);
+    dst32[i + 3] = src32[i + 3] ^ swap8IfBE(s3);
+    ctrNum = ctrNum + 1 >>> 0;
+    view.setUint32(ctrPos, ctrNum, isLE2);
+  }
+  const start = BLOCK_SIZE2 * Math.floor(src32.length / BLOCK_SIZE32);
+  if (start < srcLen) {
+    const { s0, s1, s2, s3 } = encrypt(xk, swap8IfBE(c32[0]), swap8IfBE(c32[1]), swap8IfBE(c32[2]), swap8IfBE(c32[3]));
+    const b32 = new Uint32Array([s0, s1, s2, s3]);
+    swap32IfBE(b32);
+    const buf = u8(b32);
+    for (let i = start, pos = 0; i < srcLen; i++, pos++)
+      dst[i] = src[i] ^ buf[pos];
+    clean(b32);
+  }
+  return dst;
+}
+__name(ctr32, "ctr32");
+function computeTag(fn, isLE2, key, data, AAD) {
+  const aadLength = AAD ? AAD.length : 0;
+  const h = fn.create(key, data.length + aadLength);
+  if (AAD)
+    h.update(AAD);
+  const num = u64Lengths(8 * data.length, 8 * aadLength, isLE2);
+  h.update(data);
+  h.update(num);
+  const res = h.digest();
+  clean(num);
+  return res;
+}
+__name(computeTag, "computeTag");
+var gcm = /* @__PURE__ */ wrapCipher({ blockSize: 16, nonceLength: 12, tagLength: 16, withAAD: true, varSizeNonce: true }, /* @__PURE__ */ __name(function aesgcm(key, nonce, AAD) {
+  if (nonce.length < 8)
+    throw new Error("aes/gcm: invalid nonce length");
+  const tagLength = 16;
+  function _computeTag(authKey, tagMask, data) {
+    const tag = computeTag(ghash, false, authKey, data, AAD);
+    for (let i = 0; i < tagMask.length; i++)
+      tag[i] ^= tagMask[i];
+    return tag;
+  }
+  __name(_computeTag, "_computeTag");
+  function deriveKeys() {
+    const xk = expandKeyLE(key);
+    const authKey = EMPTY_BLOCK.slice();
+    const counter = EMPTY_BLOCK.slice();
+    ctr32(xk, false, counter, counter, authKey);
+    if (nonce.length === 12) {
+      counter.set(nonce);
+    } else {
+      const nonceLen = EMPTY_BLOCK.slice();
+      const view = createView(nonceLen);
+      view.setBigUint64(8, BigInt(nonce.length * 8), false);
+      const g = ghash.create(authKey).update(nonce).update(nonceLen);
+      g.digestInto(counter);
+      g.destroy();
+    }
+    const tagMask = ctr32(xk, false, counter, EMPTY_BLOCK);
+    return { xk, authKey, counter, tagMask };
+  }
+  __name(deriveKeys, "deriveKeys");
+  return {
+    encrypt(plaintext) {
+      const { xk, authKey, counter, tagMask } = deriveKeys();
+      const out = new Uint8Array(plaintext.length + tagLength);
+      const toClean = [xk, authKey, counter, tagMask];
+      if (!isAligned32(plaintext))
+        toClean.push(plaintext = copyBytes(plaintext));
+      ctr32(xk, false, counter, plaintext, out.subarray(0, plaintext.length));
+      const tag = _computeTag(authKey, tagMask, out.subarray(0, out.length - tagLength));
+      toClean.push(tag);
+      out.set(tag, plaintext.length);
+      clean(...toClean);
+      return out;
+    },
+    decrypt(ciphertext) {
+      const { xk, authKey, counter, tagMask } = deriveKeys();
+      const toClean = [xk, authKey, tagMask, counter];
+      if (!isAligned32(ciphertext))
+        toClean.push(ciphertext = copyBytes(ciphertext));
+      const data = ciphertext.subarray(0, -tagLength);
+      const passedTag = ciphertext.subarray(-tagLength);
+      const tag = _computeTag(authKey, tagMask, data);
+      toClean.push(tag);
+      if (!equalBytes(tag, passedTag)) {
+        clean(...toClean);
+        throw new Error("aes-gcm: invalid tag");
+      }
+      const out = ctr32(xk, false, counter, data);
+      clean(...toClean);
+      return out;
+    }
+  };
+}, "aesgcm"));
+
+// node_modules/@noble/hashes/utils.js
+function isBytes2(a) {
+  return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" && "BYTES_PER_ELEMENT" in a && a.BYTES_PER_ELEMENT === 1;
+}
+__name(isBytes2, "isBytes");
+var atitle2 = /* @__PURE__ */ __name((title) => title ? `"${title}" ` : "", "atitle");
+function anumber2(n, title = "") {
+  if (typeof n !== "number")
+    throw new TypeError(atitle2(title) + "expected number, got " + typeof n);
+  if (!Number.isSafeInteger(n) || n < 0)
+    throw new RangeError(atitle2(title) + "expected integer >= 0, got " + n);
+  return n;
+}
+__name(anumber2, "anumber");
+function abytes2(value, length, title = "") {
+  if (isBytes2(value) && (length === void 0 || value.length === length))
+    return value;
+  if (length !== void 0)
+    anumber2(length, "length");
+  const bytes = isBytes2(value);
+  const ofLen = length !== void 0 ? ` of length ${length}` : "";
+  const got = bytes ? `length=${value.length}` : `type=${typeof value}`;
+  const message = atitle2(title) + "expected Uint8Array" + ofLen + ", got " + got;
+  if (!bytes)
+    throw new TypeError(message);
+  throw new RangeError(message);
+}
+__name(abytes2, "abytes");
+function ahash(h) {
+  if (typeof h !== "function" || typeof h.create !== "function")
+    throw new TypeError("expected hash wrapped by utils.createHasher");
+  anumber2(h.outputLen);
+  anumber2(h.blockLen);
+  if (h.outputLen < 1 || h.blockLen < 1)
+    throw new Error("hash blockLen / outputLen must be >= 1");
+}
+__name(ahash, "ahash");
+var aobject = /* @__PURE__ */ __name((value, label) => {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new TypeError((label === "object" ? "" : `"${label}" `) + "expected object, got type=" + typeof value);
+}, "aobject");
+var aopts = /* @__PURE__ */ __name((value, label) => {
+  aobject(value, label);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null)
+    throw new TypeError(`"${label}" expected plain object`);
+  if (Object.hasOwn(value, "__proto__"))
+    throw new TypeError(`"${label}.__proto__" is not allowed`);
+}, "aopts");
+function aexists2(instance, checkFinished = true) {
+  if (instance.destroyed)
+    throw new Error("hash was destroyed");
+  if (checkFinished && instance.finished)
+    throw new Error("digest() was already called");
+}
+__name(aexists2, "aexists");
+function aoutput2(out, instance) {
+  abytes2(out, void 0, "output");
+  const min = instance.outputLen;
+  if (!(out.length >= min)) {
+    throw new RangeError('"output" expected length >= ' + min);
+  }
+}
+__name(aoutput2, "aoutput");
+function clean2(...arrays) {
+  for (let i = 0; i < arrays.length; i++) {
+    arrays[i].fill(0);
+  }
+}
+__name(clean2, "clean");
+function createView2(arr) {
+  return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+}
+__name(createView2, "createView");
+function rotr(word, shift) {
+  return word << 32 - shift | word >>> shift;
+}
+__name(rotr, "rotr");
+var hasHexBuiltin = /* @__PURE__ */ (() => (
+  // @ts-ignore
+  typeof Uint8Array.from([]).toHex === "function" && typeof Uint8Array.fromHex === "function"
+))();
+var hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+function bytesToHex(bytes) {
+  abytes2(bytes);
+  if (hasHexBuiltin)
+    return bytes.toHex();
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += hexes[bytes[i]];
+  }
+  return hex;
+}
+__name(bytesToHex, "bytesToHex");
+function utf8ToBytes(str) {
+  if (typeof str !== "string")
+    throw new TypeError("string expected");
+  const encoded = new TextEncoder().encode(str);
+  try {
+    return new Uint8Array(encoded);
+  } finally {
+    clean2(encoded);
+  }
+}
+__name(utf8ToBytes, "utf8ToBytes");
+function checkOpts(defaults, opts, title = "opts") {
+  aopts(defaults, "defaults");
+  if (opts !== void 0)
+    aopts(opts, title);
+  const merged = Object.assign(/* @__PURE__ */ Object.create(null), defaults, opts);
+  return merged;
+}
+__name(checkOpts, "checkOpts");
+function createHasher(hashCons, info = {}) {
+  if (typeof hashCons !== "function")
+    throw new TypeError('"hashCons" expected function, got type=' + typeof hashCons);
+  info = checkOpts({}, info, "info");
+  const hashC = /* @__PURE__ */ __name((msg, opts) => hashCons(opts).update(msg).digest(), "hashC");
+  const tmp = hashCons(void 0);
+  hashC.outputLen = tmp.outputLen;
+  hashC.blockLen = tmp.blockLen;
+  hashC.canXOF = tmp.canXOF;
+  hashC.create = (opts) => hashCons(opts);
+  Object.assign(hashC, info);
+  return Object.freeze(hashC);
+}
+__name(createHasher, "createHasher");
+var oidNist = /* @__PURE__ */ __name((suffix) => ({
+  // Current NIST hashAlgs suffixes used here fit in one DER subidentifier octet.
+  // Larger suffix values would need base-128 OID encoding and a different length byte.
+  oid: Uint8Array.from([6, 9, 96, 134, 72, 1, 101, 3, 4, 2, suffix])
+}), "oidNist");
+
+// node_modules/@noble/hashes/hmac.js
+var _HMAC = class {
+  static {
+    __name(this, "_HMAC");
+  }
+  oHash;
+  iHash;
+  blockLen;
+  outputLen;
+  canXOF = false;
+  finished = false;
+  destroyed = false;
+  constructor(hash, key) {
+    ahash(hash);
+    abytes2(key, void 0, "key");
+    this.iHash = hash.create();
+    if (typeof this.iHash.update !== "function")
+      throw new Error("expected Hash instance");
+    this.blockLen = this.iHash.blockLen;
+    this.outputLen = this.iHash.outputLen;
+    const blockLen = this.blockLen;
+    const pad = new Uint8Array(blockLen);
+    pad.set(key.length > blockLen ? hash.create().update(key).digest() : key);
+    for (let i = 0; i < pad.length; i++)
+      pad[i] ^= 54;
+    this.iHash.update(pad);
+    this.oHash = hash.create();
+    for (let i = 0; i < pad.length; i++)
+      pad[i] ^= 54 ^ 92;
+    this.oHash.update(pad);
+    clean2(pad);
+  }
+  update(buf) {
+    aexists2(this);
+    this.iHash.update(buf);
+    return this;
+  }
+  digestInto(out) {
+    aexists2(this);
+    aoutput2(out, this);
+    this.finished = true;
+    const buf = out.subarray(0, this.outputLen);
+    this.iHash.digestInto(buf);
+    this.oHash.update(buf);
+    this.oHash.digestInto(buf);
+    this.destroy();
+  }
+  digest() {
+    const out = new Uint8Array(this.oHash.outputLen);
+    this.digestInto(out);
+    return out;
+  }
+  _cloneInto(to) {
+    to ||= Object.create(Object.getPrototypeOf(this), {});
+    const { oHash, iHash, finished, destroyed, blockLen, outputLen, canXOF } = this;
+    to = to;
+    to.finished = finished;
+    to.destroyed = destroyed;
+    to.blockLen = blockLen;
+    to.outputLen = outputLen;
+    to.canXOF = canXOF;
+    to.oHash = oHash._cloneInto(to.oHash);
+    to.iHash = iHash._cloneInto(to.iHash);
+    return to;
+  }
+  clone() {
+    return this._cloneInto();
+  }
+  destroy() {
+    this.destroyed = true;
+    this.oHash.destroy();
+    this.iHash.destroy();
+  }
+};
+var hmac = /* @__PURE__ */ (() => {
+  const hmac_ = /* @__PURE__ */ __name(((hash, key, message) => new _HMAC(hash, key).update(message).digest()), "hmac_");
+  hmac_.create = (hash, key) => new _HMAC(hash, key);
+  return hmac_;
+})();
+
+// node_modules/@noble/hashes/hkdf.js
+var HKDF_COUNTER = /* @__PURE__ */ Uint8Array.of(0);
+var EMPTY_BUFFER = /* @__PURE__ */ Uint8Array.of();
+function expand(hash, prk, info, length = 32, _recycled) {
+  ahash(hash);
+  anumber2(length, "length");
+  abytes2(prk, void 0, "prk");
+  const olen = hash.outputLen;
+  if (prk.length < olen)
+    throw new Error('"prk" must be at least HashLen octets');
+  if (length > 255 * olen)
+    throw new Error("Length must be <= 255*HashLen");
+  const blocks = Math.ceil(length / olen);
+  if (info === void 0)
+    info = EMPTY_BUFFER;
+  else
+    abytes2(info, void 0, "info");
+  if (!blocks) {
+    if (_recycled)
+      clean2(prk);
+    return new Uint8Array();
+  }
+  const okm = _recycled && blocks === 1 ? prk : new Uint8Array(blocks * olen);
+  const { iHash, oHash } = hmac.create(hash, prk);
+  const T = _recycled ? prk : new Uint8Array(olen);
+  const worker = blocks > 1 ? _recycled?.iHash || hash.create() : void 0;
+  for (let counter = 0; counter < blocks - 1; counter++) {
+    HKDF_COUNTER[0] = counter + 1;
+    const iWork = iHash._cloneInto(worker);
+    if (counter)
+      iWork.update(T);
+    iWork.update(info).update(HKDF_COUNTER).digestInto(T);
+    oHash._cloneInto(worker).update(T).digestInto(T);
+    okm.set(T, olen * counter);
+  }
+  HKDF_COUNTER[0] = blocks;
+  if (blocks > 1)
+    iHash.update(T);
+  iHash.update(info).update(HKDF_COUNTER).digestInto(T);
+  oHash.update(T).digestInto(T);
+  okm.set(T, olen * (blocks - 1));
+  iHash.destroy();
+  oHash.destroy();
+  worker?.destroy();
+  if (T !== okm)
+    clean2(T);
+  clean2(HKDF_COUNTER);
+  if (length === okm.length)
+    return okm;
+  const res = okm.slice(0, length);
+  clean2(okm);
+  return res;
+}
+__name(expand, "expand");
+var hkdf = /* @__PURE__ */ __name((hash, ikm, salt, info, length) => {
+  ahash(hash);
+  if (salt === void 0)
+    salt = new Uint8Array(hash.outputLen);
+  const HMAC = hmac.create(hash, salt).update(ikm);
+  return expand(hash, HMAC.digest(), info, length, HMAC);
+}, "hkdf");
+
+// node_modules/@noble/hashes/_u64.js
+var fromNumH = /* @__PURE__ */ __name((n) => n / 2 ** 32 | 0, "fromNumH");
+var fromNumL = /* @__PURE__ */ __name((n) => n >>> 0, "fromNumL");
+function setU64FromNum(view, byteOffset, n, isLE2) {
+  const h = fromNumH(n);
+  const l = fromNumL(n);
+  view.setUint32(byteOffset, isLE2 ? l : h, isLE2);
+  view.setUint32(byteOffset + 4, isLE2 ? h : l, isLE2);
+}
+__name(setU64FromNum, "setU64FromNum");
+
+// node_modules/@noble/hashes/_md.js
+function Chi(a, b, c) {
+  return a & b ^ ~a & c;
+}
+__name(Chi, "Chi");
+function Maj(a, b, c) {
+  return a & b ^ a & c ^ b & c;
+}
+__name(Maj, "Maj");
+var HashMD = class {
+  static {
+    __name(this, "HashMD");
+  }
+  blockLen;
+  outputLen;
+  canXOF = false;
+  padOffset;
+  isLE;
+  // For partial updates less than block size
+  buffer;
+  view;
+  finished = false;
+  length = 0;
+  pos = 0;
+  destroyed = false;
+  constructor(blockLen, outputLen, padOffset, isLE2) {
+    this.blockLen = blockLen;
+    this.outputLen = outputLen;
+    this.padOffset = padOffset;
+    this.isLE = isLE2;
+    this.buffer = new Uint8Array(blockLen);
+    this.view = createView2(this.buffer);
+  }
+  update(data) {
+    aexists2(this);
+    abytes2(data);
+    const { view, buffer, blockLen } = this;
+    const len = data.length;
+    let processed = false;
+    for (let pos = 0; pos < len; ) {
+      const take = Math.min(blockLen - this.pos, len - pos);
+      if (take === blockLen) {
+        const dataView = createView2(data);
+        for (; blockLen <= len - pos; pos += blockLen)
+          this.process(dataView, pos);
+        processed = true;
+        continue;
+      }
+      buffer.set(pos === 0 && take === len ? data : data.subarray(pos, pos + take), this.pos);
+      this.pos += take;
+      pos += take;
+      if (this.pos === blockLen) {
+        this.process(view, 0);
+        this.pos = 0;
+        processed = true;
+      }
+    }
+    this.length += data.length;
+    if (processed)
+      this.roundClean();
+    return this;
+  }
+  digestInto(out) {
+    aexists2(this);
+    aoutput2(out, this);
+    this.finished = true;
+    const { buffer, view, blockLen, isLE: isLE2 } = this;
+    let { pos } = this;
+    buffer[pos++] = 128;
+    buffer.fill(0, pos);
+    if (this.padOffset > blockLen - pos) {
+      this.process(view, 0);
+      buffer.fill(0);
+    }
+    setU64FromNum(view, blockLen - 8, this.length * 8, isLE2);
+    this.process(view, 0);
+    this.roundClean();
+    const oview = out === buffer ? view : createView2(out);
+    const len = this.outputLen;
+    const outLen = len / 4;
+    const state = this.get();
+    if (len % 4 || outLen > state.length)
+      throw new Error("invalid outputLen");
+    for (let i = 0; i < outLen; i++)
+      oview.setUint32(4 * i, state[i], isLE2);
+  }
+  digest() {
+    const { buffer, outputLen } = this;
+    this.digestInto(buffer);
+    const res = buffer.slice(0, outputLen);
+    this.destroy();
+    return res;
+  }
+  _cloneIntoMeta(to) {
+    const { buffer, length, finished, destroyed, pos } = this;
+    to.destroyed = destroyed;
+    to.finished = finished;
+    to.length = length;
+    to.pos = pos;
+    if (pos)
+      to.buffer.set(buffer);
+    return to;
+  }
+  clone() {
+    return this._cloneInto();
+  }
+};
+var SHA256_IV = /* @__PURE__ */ Uint32Array.from([
+  1779033703,
+  3144134277,
+  1013904242,
+  2773480762,
+  1359893119,
+  2600822924,
+  528734635,
+  1541459225
+]);
+
+// node_modules/@noble/hashes/sha2.js
+var SHA256_K = /* @__PURE__ */ Uint32Array.from([
+  1116352408,
+  1899447441,
+  3049323471,
+  3921009573,
+  961987163,
+  1508970993,
+  2453635748,
+  2870763221,
+  3624381080,
+  310598401,
+  607225278,
+  1426881987,
+  1925078388,
+  2162078206,
+  2614888103,
+  3248222580,
+  3835390401,
+  4022224774,
+  264347078,
+  604807628,
+  770255983,
+  1249150122,
+  1555081692,
+  1996064986,
+  2554220882,
+  2821834349,
+  2952996808,
+  3210313671,
+  3336571891,
+  3584528711,
+  113926993,
+  338241895,
+  666307205,
+  773529912,
+  1294757372,
+  1396182291,
+  1695183700,
+  1986661051,
+  2177026350,
+  2456956037,
+  2730485921,
+  2820302411,
+  3259730800,
+  3345764771,
+  3516065817,
+  3600352804,
+  4094571909,
+  275423344,
+  430227734,
+  506948616,
+  659060556,
+  883997877,
+  958139571,
+  1322822218,
+  1537002063,
+  1747873779,
+  1955562222,
+  2024104815,
+  2227730452,
+  2361852424,
+  2428436474,
+  2756734187,
+  3204031479,
+  3329325298
+]);
+var SHA256_W = /* @__PURE__ */ new Uint32Array(64);
+var SHA2_32B = class extends HashMD {
+  static {
+    __name(this, "SHA2_32B");
+  }
+  // We cannot use array here since array allows indexing by variable
+  // which means optimizer/compiler cannot use registers.
+  // Numeric initializers matter: starting the fields as `undefined` changes
+  // V8's field representation and makes sha256 3x slower (measured).
+  A = 0;
+  B = 0;
+  C = 0;
+  D = 0;
+  E = 0;
+  F = 0;
+  G = 0;
+  H = 0;
+  constructor(outputLen, IV) {
+    super(64, outputLen, 8, false);
+    this.A = IV[0] | 0;
+    this.B = IV[1] | 0;
+    this.C = IV[2] | 0;
+    this.D = IV[3] | 0;
+    this.E = IV[4] | 0;
+    this.F = IV[5] | 0;
+    this.G = IV[6] | 0;
+    this.H = IV[7] | 0;
+  }
+  get() {
+    const { A, B, C, D, E, F, G, H } = this;
+    return [A, B, C, D, E, F, G, H];
+  }
+  // prettier-ignore
+  set(A, B, C, D, E, F, G, H) {
+    this.A = A | 0;
+    this.B = B | 0;
+    this.C = C | 0;
+    this.D = D | 0;
+    this.E = E | 0;
+    this.F = F | 0;
+    this.G = G | 0;
+    this.H = H | 0;
+  }
+  _cloneInto(to) {
+    (to ||= new this.constructor()).set(...this.get());
+    return this._cloneIntoMeta(to);
+  }
+  process(view, offset) {
+    for (let i = 0; i < 16; i++, offset += 4)
+      SHA256_W[i] = view.getUint32(offset, false);
+    for (let i = 16; i < 64; i++) {
+      const W15 = SHA256_W[i - 15];
+      const W2 = SHA256_W[i - 2];
+      const s0 = rotr(W15, 7) ^ rotr(W15, 18) ^ W15 >>> 3;
+      const s1 = rotr(W2, 17) ^ rotr(W2, 19) ^ W2 >>> 10;
+      SHA256_W[i] = s1 + SHA256_W[i - 7] + s0 + SHA256_W[i - 16] | 0;
+    }
+    let { A, B, C, D, E, F, G, H } = this;
+    for (let i = 0; i < 64; i++) {
+      const sigma1 = rotr(E, 6) ^ rotr(E, 11) ^ rotr(E, 25);
+      const T1 = H + sigma1 + Chi(E, F, G) + SHA256_K[i] + SHA256_W[i] | 0;
+      const sigma0 = rotr(A, 2) ^ rotr(A, 13) ^ rotr(A, 22);
+      const T2 = sigma0 + Maj(A, B, C) | 0;
+      H = G;
+      G = F;
+      F = E;
+      E = D + T1 | 0;
+      D = C;
+      C = B;
+      B = A;
+      A = T1 + T2 | 0;
+    }
+    A = A + this.A | 0;
+    B = B + this.B | 0;
+    C = C + this.C | 0;
+    D = D + this.D | 0;
+    E = E + this.E | 0;
+    F = F + this.F | 0;
+    G = G + this.G | 0;
+    H = H + this.H | 0;
+    this.set(A, B, C, D, E, F, G, H);
+  }
+  roundClean() {
+    clean2(SHA256_W);
+  }
+  destroy() {
+    this.destroyed = true;
+    this.set(0, 0, 0, 0, 0, 0, 0, 0);
+    clean2(this.buffer);
+  }
+};
+var _SHA256 = class extends SHA2_32B {
+  static {
+    __name(this, "_SHA256");
+  }
+  constructor() {
+    super(32, SHA256_IV);
+  }
+};
+var sha256 = /* @__PURE__ */ createHasher(
+  () => new _SHA256(),
+  /* @__PURE__ */ oidNist(1)
+);
+
+// src/lib/hermes/e2ee.ts
+var B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var MAX_SAFE_COUNTER = 9007199254740991;
+var MAX_TRACKED_PREFIXES = 64;
+function bytesToBase64(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const has1 = i + 1 < bytes.length;
+    const has2 = i + 2 < bytes.length;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+    const triplet = b0 << 16 | b1 << 8 | b2;
+    out += B64_CHARS[triplet >> 18 & 63];
+    out += B64_CHARS[triplet >> 12 & 63];
+    out += has1 ? B64_CHARS[triplet >> 6 & 63] : "=";
+    out += has2 ? B64_CHARS[triplet & 63] : "=";
+  }
+  return out;
+}
+__name(bytesToBase64, "bytesToBase64");
+function base64ToBytes(b64) {
+  const clean3 = b64.replace(/[\r\n\s]+/g, "");
+  if (!clean3) return new Uint8Array(0);
+  if (clean3.length % 4 !== 0) throw new Error("Invalid base64 length");
+  const pad = clean3.endsWith("==") ? 2 : clean3.endsWith("=") ? 1 : 0;
+  const out = new Uint8Array(clean3.length / 4 * 3 - pad);
+  let p = 0;
+  for (let i = 0; i < clean3.length; i += 4) {
+    const c0 = B64_CHARS.indexOf(clean3[i]);
+    const c1 = B64_CHARS.indexOf(clean3[i + 1]);
+    const c2 = clean3[i + 2] === "=" ? 0 : B64_CHARS.indexOf(clean3[i + 2]);
+    const c3 = clean3[i + 3] === "=" ? 0 : B64_CHARS.indexOf(clean3[i + 3]);
+    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) throw new Error("Invalid base64 character");
+    const triplet = c0 << 18 | c1 << 12 | c2 << 6 | c3;
+    out[p++] = triplet >> 16 & 255;
+    if (clean3[i + 2] !== "=") out[p++] = triplet >> 8 & 255;
+    if (clean3[i + 3] !== "=") out[p++] = triplet & 255;
+  }
+  return out;
+}
+__name(base64ToBytes, "base64ToBytes");
+function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(bytesToBase64Url, "bytesToBase64Url");
+function sha256Hex(value) {
+  const raw = typeof value === "string" ? utf8ToBytes(value) : value;
+  return bytesToHex(sha256(raw));
+}
+__name(sha256Hex, "sha256Hex");
+function defaultRandomBytes(len) {
+  const csprng = globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
+  if (!csprng) {
+    throw new Error("Secure CSPRNG (crypto.getRandomValues) is unavailable");
+  }
+  const buf = new Uint8Array(len);
+  csprng(buf);
+  return buf;
+}
+__name(defaultRandomBytes, "defaultRandomBytes");
+function deriveRelayKeys(token, hostId) {
+  const cleanToken = String(token || "").trim();
+  const cleanHostId = String(hostId || "").trim();
+  if (!cleanToken) throw new Error("Relay E2EE requires a non-empty pairing token");
+  if (!cleanHostId) throw new Error("Relay E2EE requires a non-empty hostId");
+  const authBytes = hmac(
+    sha256,
+    utf8ToBytes(`hermes-relay-auth-v1|${cleanHostId}`),
+    utf8ToBytes(cleanToken)
+  );
+  const relayAuthToken = bytesToBase64Url(authBytes);
+  const clientAuthHash = sha256Hex(relayAuthToken);
+  const e2eeKey = hkdf(
+    sha256,
+    utf8ToBytes(cleanToken),
+    utf8ToBytes(`hermes-e2ee-salt-v1|${cleanHostId}`),
+    utf8ToBytes("hermes-relay-e2ee-v1"),
+    32
+  );
+  return { relayAuthToken, clientAuthHash, e2eeKey };
+}
+__name(deriveRelayKeys, "deriveRelayKeys");
+function encodeNonce(prefix4, counter) {
+  if (!Number.isSafeInteger(counter) || counter < 1 || counter > MAX_SAFE_COUNTER) {
+    throw new Error("E2EE counter out of safe range");
+  }
+  const nonce = new Uint8Array(12);
+  nonce.set(prefix4, 0);
+  const hi = Math.floor(counter / 4294967296);
+  const lo = counter >>> 0;
+  nonce[4] = hi >>> 24 & 255;
+  nonce[5] = hi >>> 16 & 255;
+  nonce[6] = hi >>> 8 & 255;
+  nonce[7] = hi & 255;
+  nonce[8] = lo >>> 24 & 255;
+  nonce[9] = lo >>> 16 & 255;
+  nonce[10] = lo >>> 8 & 255;
+  nonce[11] = lo & 255;
+  return nonce;
+}
+__name(encodeNonce, "encodeNonce");
+function decodeCounter(nonce) {
+  if (nonce.length !== 12) throw new Error("Invalid E2EE nonce length");
+  const prefixKey = bytesToHex(nonce.subarray(0, 4));
+  const hi = (nonce[4] << 24 >>> 0) + (nonce[5] << 16) + (nonce[6] << 8) + nonce[7];
+  const lo = (nonce[8] << 24 >>> 0) + (nonce[9] << 16) + (nonce[10] << 8) + nonce[11];
+  const counter = hi * 4294967296 + lo;
+  if (!Number.isSafeInteger(counter) || counter < 1) {
+    throw new Error("Invalid E2EE counter");
+  }
+  return { prefixKey, counter };
+}
+__name(decodeCounter, "decodeCounter");
+function utf8Decode(bytes) {
+  return new TextDecoder().decode(bytes);
+}
+__name(utf8Decode, "utf8Decode");
+var E2EESession = class {
+  static {
+    __name(this, "E2EESession");
+  }
+  hostId;
+  key;
+  sendAad;
+  recvAad;
+  prefix;
+  sendCounter = 0;
+  seenCounters = /* @__PURE__ */ new Map();
+  constructor(opts) {
+    this.hostId = String(opts.hostId || "").trim();
+    if (!this.hostId) throw new Error("E2EE session requires hostId");
+    this.key = deriveRelayKeys(opts.token, this.hostId).e2eeKey;
+    const recvDirection = opts.direction === "c2h" ? "h2c" : "c2h";
+    this.sendAad = utf8ToBytes(`hermes-relay-e2ee-v1:${this.hostId}:${opts.direction}`);
+    this.recvAad = utf8ToBytes(`hermes-relay-e2ee-v1:${this.hostId}:${recvDirection}`);
+    const rng = opts.randomBytes ?? defaultRandomBytes;
+    const rand = rng(4);
+    if (rand.length !== 4) throw new Error("E2EE prefix RNG must return 4 bytes");
+    this.prefix = new Uint8Array(rand);
+  }
+  sealBytes(plaintext) {
+    this.sendCounter += 1;
+    const nonce = encodeNonce(this.prefix, this.sendCounter);
+    const sealed = gcm(this.key, nonce, this.sendAad).encrypt(plaintext);
+    return {
+      n: bytesToBase64(nonce),
+      d: bytesToBase64(sealed)
+    };
+  }
+  sealText(text) {
+    return this.sealBytes(utf8ToBytes(text));
+  }
+  sealJson(payload) {
+    return this.sealText(JSON.stringify(payload));
+  }
+  openBytes(envelope) {
+    if (!envelope || typeof envelope.n !== "string" || typeof envelope.d !== "string") {
+      throw new Error("Malformed E2EE envelope");
+    }
+    const nonce = base64ToBytes(envelope.n);
+    const ciphertext = base64ToBytes(envelope.d);
+    if (ciphertext.length < 16) throw new Error("Ciphertext too short");
+    const { prefixKey, counter } = decodeCounter(nonce);
+    const prevCounter = this.seenCounters.get(prefixKey) ?? 0;
+    if (counter <= prevCounter) {
+      throw new Error("E2EE replay detected");
+    }
+    const plaintext = gcm(this.key, nonce, this.recvAad).decrypt(ciphertext);
+    if (!this.seenCounters.has(prefixKey) && this.seenCounters.size >= MAX_TRACKED_PREFIXES) {
+      const oldest = this.seenCounters.keys().next().value;
+      if (oldest !== void 0) this.seenCounters.delete(oldest);
+    }
+    this.seenCounters.set(prefixKey, counter);
+    return plaintext;
+  }
+  openText(envelope) {
+    return utf8Decode(this.openBytes(envelope));
+  }
+  openJson(envelope) {
+    return JSON.parse(this.openText(envelope));
+  }
+};
+
 // src/lib/hermes/pairing.ts
 var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function cleanCode(raw) {
@@ -8568,6 +9888,16 @@ function encodeDirectPairCode(ip, port, secret5Bytes) {
 }
 __name(encodeDirectPairCode, "encodeDirectPairCode");
 
+// src/lib/hermes/relayClient.ts
+function normalizeRelayUrl(raw) {
+  const url = new URL(raw.trim().replace(/^ws(s?):\/\//i, "http$1://"));
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+    throw new Error("Invalid relay URL");
+  }
+  return url.origin;
+}
+__name(normalizeRelayUrl, "normalizeRelayUrl");
+
 // src/lib/hermes/connect.ts
 var PROTOCOL = "hermes-gateway-v1";
 var TICKET_PREFIX = "hermes-gateway-ticket.";
@@ -8610,10 +9940,14 @@ function uniqueUrls(list) {
 __name(uniqueUrls, "uniqueUrls");
 function buildPairingLink(opts) {
   const cleanUrls = uniqueUrls(opts.urls);
-  if (cleanUrls.length === 0) throw new Error("Minimal satu URL diperlukan untuk link pairing");
+  const relayUrl = opts.relayUrl ? normalizeRelayUrl(opts.relayUrl) : void 0;
+  if (cleanUrls.length === 0 && !relayUrl) throw new Error("Minimal satu URL diperlukan untuk link pairing");
   const params = new URLSearchParams();
-  params.set("urls", cleanUrls.join(","));
-  params.set("url", cleanUrls[0]);
+  if (cleanUrls.length > 0) {
+    params.set("urls", cleanUrls.join(","));
+    params.set("url", cleanUrls[0]);
+  }
+  if (relayUrl) params.set("relay", relayUrl);
   params.set("token", opts.token);
   if (opts.name) params.set("name", opts.name);
   if (opts.hostId) params.set("hostId", opts.hostId);
@@ -8669,15 +10003,8 @@ function resolveHermesBin() {
 __name(resolveHermesBin, "resolveHermesBin");
 
 // scripts/lan-bridge.mts
-function execFileAsync(bin, args, timeout) {
-  return new Promise((resolve, reject) => {
-    execFile(bin, args, { encoding: "utf8", timeout, windowsHide: true }, (err) => {
-      if (err) reject(err);
-      else resolve();
-    });
-  });
-}
-__name(execFileAsync, "execFileAsync");
+var GATEWAY_READY_TIMEOUT_MS = 25e3;
+var KEEPALIVE_MS = 2e4;
 function probeWsPortOpen(wsUrl, timeoutMs = 250) {
   let host = "127.0.0.1";
   let port = 80;
@@ -8715,6 +10042,7 @@ var TicketMinter = class {
   child = null;
   spawnPromise = null;
   recoverPromise = null;
+  commands = new AbortController();
   activeProbePromise = null;
   ticketsMode = "unknown";
   wsUrl = "";
@@ -8733,14 +10061,18 @@ var TicketMinter = class {
     }
     return { command: this.hermesBin, args };
   }
-  execJsonCommand(args, timeoutMs) {
+  execJsonCommand(args, timeoutMs, signal = this.commands.signal) {
     const inv = this.commandInvocation(args);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       execFile(
         inv.command,
         inv.args,
-        { encoding: "utf8", timeout: timeoutMs, windowsHide: true },
+        { encoding: "utf8", timeout: timeoutMs, windowsHide: true, signal },
         (err, stdout = "", stderr = "") => {
+          if (signal.aborted) {
+            reject(signal.reason);
+            return;
+          }
           let code = 0;
           if (err) {
             const rawCode = err.code;
@@ -8752,15 +10084,13 @@ var TicketMinter = class {
     });
   }
   teardown(reason) {
-    if (this.child) {
-      try {
-        this.child.kill();
-      } catch {
-      }
-      this.child = null;
+    const child = this.child;
+    this.child = null;
+    try {
+      child?.kill();
+    } catch {
     }
     this.spawnPromise = null;
-    this.recoverPromise = null;
     this.wsUrl = "";
     for (const [id, waiter] of this.waiters) {
       clearTimeout(waiter.timer);
@@ -8769,6 +10099,7 @@ var TicketMinter = class {
     }
   }
   spawnTicketsServe() {
+    if (this.closed) return Promise.reject(new Error("bridge is closed"));
     if (this.child && this.wsUrl) return Promise.resolve(this.wsUrl);
     if (this.ticketsMode === "unsupported") {
       return Promise.reject(new Error("gateway tickets subcommand unsupported"));
@@ -8787,11 +10118,12 @@ var TicketMinter = class {
       const helloTimer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          this.teardown("hermes gateway tickets --serve timed out");
+          if (this.child === child) this.teardown("hermes gateway tickets --serve timed out");
           reject(new Error("hermes gateway tickets --serve did not respond"));
         }
-      }, 4e3);
+      }, 15e3);
       rl.on("line", (line) => {
+        if (this.child !== child) return;
         const trimmed = line.trim();
         if (!trimmed) return;
         let msg;
@@ -8838,7 +10170,7 @@ var TicketMinter = class {
       });
       child.stderr.on("data", (chunk) => {
         stderrBuf = (stderrBuf + String(chunk)).slice(-500);
-        if (!settled && /not a .*command|invalid choice|unrecognized arguments|unknown command|no such command|invalid_invocation/i.test(stderrBuf)) {
+        if (this.child === child && !settled && /not a .*command|invalid choice|unrecognized arguments|unknown command|no such command|invalid_invocation/i.test(stderrBuf)) {
           this.ticketsMode = "unsupported";
           settled = true;
           clearTimeout(helloTimer);
@@ -8848,28 +10180,26 @@ var TicketMinter = class {
       });
       child.on("error", (err) => {
         clearTimeout(helloTimer);
+        if (this.child === child) this.teardown(err.message);
         if (!settled) {
           settled = true;
-          this.teardown(err.message);
           reject(err);
-        } else {
-          this.teardown(err.message);
         }
       });
       child.on("exit", (code) => {
         clearTimeout(helloTimer);
         rl.close();
-        if (!settled && code === 2 && this.ticketsMode === "unknown") {
+        if (this.child === child && !settled && code === 2 && this.ticketsMode === "unknown") {
           this.ticketsMode = "unsupported";
         }
-        this.lastCheck = { at: Date.now(), active: false };
         const reason = `hermes gateway tickets exited (${code ?? "signal"})${stderrBuf ? `: ${stderrBuf.trim()}` : ""}`;
+        if (this.child === child) {
+          this.lastCheck = { at: Date.now(), active: false };
+          this.teardown(reason);
+        }
         if (!settled) {
           settled = true;
-          this.teardown(reason);
           reject(new Error(reason));
-        } else if (this.child === child) {
-          this.teardown(reason);
         }
       });
     });
@@ -8901,9 +10231,11 @@ var TicketMinter = class {
     if (this.child && this.wsUrl) return true;
     if (this.lastCheck.at > 0 && Date.now() - this.lastCheck.at < 8e3) return this.lastCheck.active;
     if (this.activeProbePromise) return this.activeProbePromise;
-    this.activeProbePromise = (async () => {
+    const signal = this.commands.signal;
+    const probe = (async () => {
       if (this.lastKnownWsUrl) {
         const reachable = await probeWsPortOpen(this.lastKnownWsUrl, 250);
+        signal.throwIfAborted();
         if (reachable) {
           this.lastCheck = { at: Date.now(), active: true };
           return true;
@@ -8914,9 +10246,11 @@ var TicketMinter = class {
       if (this.ticketsMode !== "unsupported") {
         try {
           await this.spawnTicketsServe();
+          signal.throwIfAborted();
           this.lastCheck = { at: Date.now(), active: true };
           return true;
         } catch {
+          signal.throwIfAborted();
           if (this.ticketsMode !== "unsupported") {
             this.lastCheck = { at: Date.now(), active: false };
             return false;
@@ -8925,10 +10259,11 @@ var TicketMinter = class {
       }
       return await this.probeViaAttach(8e3);
     })();
+    this.activeProbePromise = probe;
     try {
-      return await this.activeProbePromise;
+      return await probe;
     } finally {
-      this.activeProbePromise = null;
+      if (this.activeProbePromise === probe) this.activeProbePromise = null;
     }
   }
   /** Non-blocking `/health` helper: never exceeds `maxColdWaitMs` even if Python/Hermes is slow. */
@@ -8961,7 +10296,10 @@ var TicketMinter = class {
       this.prefetchedAttach = null;
       return { wsUrl: hit.wsUrl, ticket: hit.ticket };
     }
-    const first = await this.execJsonCommand(["gateway", "attach", "--json"], 15e3);
+    const deadline = Date.now() + 2e4;
+    const signal = this.commands.signal;
+    const attach = /* @__PURE__ */ __name((args, timeout) => this.execJsonCommand(["gateway", "attach", ...args, "--json"], Math.max(1, Math.min(timeout, deadline - Date.now())), signal), "attach");
+    const first = await attach([], 8e3);
     if (first.code === 0 && first.stdout.trim()) {
       try {
         const parsed = parseAttachJson(first.stdout);
@@ -8971,10 +10309,10 @@ var TicketMinter = class {
       } catch {
       }
     }
-    let recovered = await this.execJsonCommand(["gateway", "attach", "--recover", "--json"], 65e3);
+    let recovered = await attach(["--recover"], 14e3);
     if (recovered.code === 2 || /invalid_invocation|unrecognized/i.test(`${recovered.stderr}
 ${recovered.stdout}`)) {
-      recovered = await this.execJsonCommand(["gateway", "attach", "--start", "--json"], 65e3);
+      recovered = await attach(["--start"], 14e3);
     }
     if (recovered.code === 0 && recovered.stdout.trim()) {
       try {
@@ -8985,7 +10323,7 @@ ${recovered.stdout}`)) {
       } catch {
       }
     }
-    const finalTry = await this.execJsonCommand(["gateway", "attach", "--json"], 15e3);
+    const finalTry = await attach([], 8e3);
     if (finalTry.code === 0 && finalTry.stdout.trim()) {
       const parsed = parseAttachJson(finalTry.stdout);
       this.lastKnownWsUrl = parsed.baseUrl;
@@ -8999,24 +10337,32 @@ ${recovered.stdout}`)) {
   async ensureReady() {
     if (this.closed) throw new Error("bridge is closed");
     if (this.child && this.wsUrl) return this.wsUrl;
-    if (this.ticketsMode === "unsupported") return "";
     if (this.recoverPromise) return this.recoverPromise;
-    this.recoverPromise = (async () => {
+    const signal = this.commands.signal;
+    const recovery = (async () => {
+      const readyViaAttach = /* @__PURE__ */ __name(async () => {
+        const minted = await this.mintViaAttach();
+        signal.throwIfAborted();
+        this.prefetchedAttach = { ...minted, expiresAt: Date.now() + 2e4 };
+        return minted.wsUrl;
+      }, "readyViaAttach");
+      if (this.ticketsMode === "unsupported") return readyViaAttach();
       try {
         return await this.spawnTicketsServe();
-      } catch (err) {
-        if (this.ticketsMode === "unsupported") {
-          throw err;
-        }
-        const inv = this.commandInvocation(["gateway", "attach", "--recover", "--json"]);
-        await execFileAsync(inv.command, inv.args, 65e3);
+      } catch {
+        signal.throwIfAborted();
+        if (this.ticketsMode === "unsupported") return readyViaAttach();
+        const recovered = await this.execJsonCommand(["gateway", "attach", "--recover", "--json"], 16e3, signal);
+        signal.throwIfAborted();
+        if (recovered.code !== 0) throw new Error("Hermes gateway recovery failed");
         return await this.spawnTicketsServe();
       }
     })();
+    this.recoverPromise = recovery;
     try {
-      return await this.recoverPromise;
+      return await recovery;
     } finally {
-      this.recoverPromise = null;
+      if (this.recoverPromise === recovery) this.recoverPromise = null;
     }
   }
   async mint() {
@@ -9059,23 +10405,27 @@ ${recovered.stdout}`)) {
     }
   }
   reset() {
+    this.commands.abort(new Error("Ticket minter reset"));
+    this.commands = new AbortController();
+    this.recoverPromise = null;
+    this.activeProbePromise = null;
+    this.lastCheck = { at: 0, active: false };
     this.prefetchedAttach = null;
     this.lastKnownWsUrl = "";
     this.teardown("reset");
   }
   close() {
     this.closed = true;
-    this.prefetchedAttach = null;
-    this.teardown("bridge closed");
+    this.reset();
   }
 };
-function sha256(value) {
+function sha2562(value) {
   return crypto.createHash("sha256").update(value, "utf8").digest();
 }
-__name(sha256, "sha256");
+__name(sha2562, "sha256");
 function tokenMatches(candidate, expected) {
-  if (!candidate) return false;
-  return crypto.timingSafeEqual(sha256(candidate), sha256(expected));
+  if (typeof candidate !== "string" || !candidate) return false;
+  return crypto.timingSafeEqual(sha2562(candidate), sha2562(expected));
 }
 __name(tokenMatches, "tokenMatches");
 function hermesDir() {
@@ -9125,25 +10475,47 @@ function writeAtomicJson(target, data) {
   fs2.renameSync(tmp, target);
 }
 __name(writeAtomicJson, "writeAtomicJson");
+function normalizeRelayUrl2(raw) {
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error("Invalid relay URL");
+  }
+  if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol) || url.username || url.password) {
+    throw new Error("Relay URL must use HTTP, HTTPS, WS, or WSS without credentials");
+  }
+  return url.origin;
+}
+__name(normalizeRelayUrl2, "normalizeRelayUrl");
 function loadOrCreateBridgeState(options) {
   const filePath = stateFilePath();
   const backupPath = backupStateFilePath();
   const legacyPath = path2.join(os2.homedir(), ".hermes", "remote-bridge.json");
   const primary = readValidStateFile(filePath);
   const parsed = primary ?? readValidStateFile(backupPath) ?? (legacyPath !== filePath ? readValidStateFile(legacyPath) : null) ?? {};
-  const hostId = typeof parsed.hostId === "string" && parsed.hostId.length >= 8 ? parsed.hostId : crypto.randomBytes(8).toString("hex");
+  const rotatingRelaySecret = options?.newToken && Boolean(parsed.relayHostSecret);
+  const hostId = !rotatingRelaySecret && typeof parsed.hostId === "string" && parsed.hostId.length >= 8 ? parsed.hostId : crypto.randomBytes(8).toString("hex");
   const storedToken = !options?.newToken && typeof parsed.token === "string" && parsed.token.length >= 16 ? parsed.token : crypto.randomBytes(24).toString("hex");
   const pairSecret = !options?.newToken && typeof parsed.pairSecret === "string" && cleanCode(parsed.pairSecret).length === 8 ? cleanCode(parsed.pairSecret) : encodeBytesBase32(crypto.randomBytes(5));
   let publicUrl = typeof parsed.publicUrl === "string" && parsed.publicUrl ? parsed.publicUrl : void 0;
   if (options?.clearPublicUrl) publicUrl = void 0;
   if (options?.publicUrl) publicUrl = normalizeBaseUrl(options.publicUrl);
+  const relayDisabled = options?.clearRelayUrl || !options?.relayUrl && parsed.relayDisabled === true;
+  const relaySetting = options?.relayUrl || parsed.relayUrl || process.env.HERMES_RELAY_URL?.trim();
+  const relayUrl = !relayDisabled && relaySetting ? normalizeRelayUrl2(relaySetting) : void 0;
+  const previousSecret = typeof parsed.relayHostSecret === "string" && /^[a-f0-9]{64}$/i.test(parsed.relayHostSecret) ? parsed.relayHostSecret : void 0;
+  const relayHostSecret = !options?.newToken && previousSecret || (relayUrl || previousSecret ? crypto.randomBytes(32).toString("hex") : void 0);
   const nextState = {
     hostId,
     token: storedToken,
     pairSecret,
-    ...publicUrl ? { publicUrl } : {}
+    ...publicUrl ? { publicUrl } : {},
+    ...relayUrl ? { relayUrl } : {},
+    ...relayHostSecret ? { relayHostSecret } : {},
+    ...relayDisabled ? { relayDisabled: true } : {}
   };
-  const changed = !primary || parsed.hostId !== nextState.hostId || parsed.token !== nextState.token || parsed.pairSecret !== nextState.pairSecret || parsed.publicUrl !== nextState.publicUrl;
+  const changed = !primary || parsed.hostId !== nextState.hostId || parsed.token !== nextState.token || parsed.pairSecret !== nextState.pairSecret || parsed.publicUrl !== nextState.publicUrl || parsed.relayUrl !== nextState.relayUrl || parsed.relayHostSecret !== nextState.relayHostSecret || parsed.relayDisabled !== nextState.relayDisabled;
   if (!options?.explicitToken) {
     if (changed) {
       writeAtomicJson(filePath, nextState);
@@ -9171,7 +10543,7 @@ function resolveTailscaleBin() {
 }
 __name(resolveTailscaleBin, "resolveTailscaleBin");
 function queryTailscaleInfo(port) {
-  if (tailscaleCache && tailscaleCache.port === port && Date.now() - tailscaleCache.at < 6e4) {
+  if (tailscaleCache && tailscaleCache.port === port && Date.now() - tailscaleCache.at < (tailscaleCache.dnsName || tailscaleCache.httpsUrl ? 6e4 : 5e3)) {
     return { dnsName: tailscaleCache.dnsName, httpsUrl: tailscaleCache.httpsUrl };
   }
   const bin = resolveTailscaleBin();
@@ -9260,7 +10632,17 @@ function isLoopbackAddress(remoteAddress) {
   return remoteAddress === "127.0.0.1" || remoteAddress === "::1" || remoteAddress === "::ffff:127.0.0.1";
 }
 __name(isLoopbackAddress, "isLoopbackAddress");
-function readJsonBody(req, maxBytes = 4096) {
+var PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"];
+var MAX_JSON_BYTES = 4096;
+var MAX_UPLOAD_JSON_BYTES = 16 * 1024 * 1024;
+var MAX_RELAY_FRAME_BYTES = 24 * 1024 * 1024;
+var MAX_RELAY_HTTP_BODY_BYTES = (MAX_RELAY_FRAME_BYTES - 4096) * 9 / 16;
+function canShowLocalPairing(req) {
+  const host = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/i.exec(req.headers.host || "");
+  return isLoopbackAddress(req.socket.remoteAddress) && Boolean(host && Number(host[1] ?? 0) <= 65535) && !PROXY_HEADERS.some((header) => header in req.headers);
+}
+__name(canShowLocalPairing, "canShowLocalPairing");
+function readBodyBytes(req, maxBytes) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -9268,31 +10650,335 @@ function readJsonBody(req, maxBytes = 4096) {
       total += chunk.length;
       if (total > maxBytes) {
         reject(new Error("body too large"));
-        req.destroy();
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => {
-      const raw = Buffer.concat(chunks).toString("utf8").trim();
-      if (!raw) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(new Error("invalid json"));
-      }
-    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }
-__name(readJsonBody, "readJsonBody");
+__name(readBodyBytes, "readBodyBytes");
+function parseJsonBody(bytes, maxBytes = MAX_JSON_BYTES) {
+  if (bytes.length > maxBytes) throw new Error("body too large");
+  const raw = bytes.toString("utf8").trim();
+  return raw ? JSON.parse(raw) : {};
+}
+__name(parseJsonBody, "parseJsonBody");
+function buildBridgePairingLink(state, urls) {
+  const link = buildPairingLink({ urls, token: state.token, name: os2.hostname(), hostId: state.hostId, auth: "bearer" });
+  if (!state.relayUrl) return link;
+  const url = new URL(link);
+  url.searchParams.set("relay", state.relayUrl);
+  return url.toString();
+}
+__name(buildBridgePairingLink, "buildBridgePairingLink");
+function withTimeout(promise, ms, message) {
+  let timeout;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error(message)), ms);
+    })
+  ]).finally(() => clearTimeout(timeout));
+}
+__name(withTimeout, "withTimeout");
+function keepWebSocketAlive(socket, onMiss) {
+  let isAlive = true;
+  const pong = /* @__PURE__ */ __name(() => {
+    isAlive = true;
+  }, "pong");
+  socket.on("pong", pong);
+  const timer = setInterval(() => {
+    if (socket.readyState !== import_websocket.default.OPEN) return;
+    if (!isAlive) {
+      socket.terminate();
+      onMiss?.();
+      return;
+    }
+    isAlive = false;
+    socket.ping();
+  }, KEEPALIVE_MS);
+  const clear = /* @__PURE__ */ __name(() => {
+    clearInterval(timer);
+    socket.off("pong", pong);
+  }, "clear");
+  socket.once("close", clear);
+  return clear;
+}
+__name(keepWebSocketAlive, "keepWebSocketAlive");
 function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 }
 __name(escapeHtml, "escapeHtml");
+function jsonResponse(status, data) {
+  return {
+    status,
+    headers: { "content-type": "application/json" },
+    body: Buffer.from(JSON.stringify(data))
+  };
+}
+__name(jsonResponse, "jsonResponse");
+function relayHttpHeaders(input) {
+  const headers = /* @__PURE__ */ Object.create(null);
+  if (input && typeof input === "object") {
+    for (const [name, value] of Object.entries(input)) {
+      if (typeof value === "string") headers[name.toLowerCase()] = value;
+    }
+  }
+  return headers;
+}
+__name(relayHttpHeaders, "relayHttpHeaders");
+function relayHostEndpoint(state) {
+  const endpoint = new URL("/relay/host", state.relayUrl);
+  endpoint.protocol = endpoint.protocol.replace(/^http/, "ws");
+  endpoint.searchParams.set("hostId", state.hostId);
+  return endpoint;
+}
+__name(relayHostEndpoint, "relayHostEndpoint");
+function relayHello(state) {
+  return JSON.stringify({
+    t: "host_hello",
+    hostId: state.hostId,
+    hostSecret: state.relayHostSecret,
+    clientAuthHash: deriveRelayKeys(state.token, state.hostId).clientAuthHash
+  });
+}
+__name(relayHello, "relayHello");
+async function revokeRelayHost(state) {
+  if (!state.relayUrl || !state.relayHostSecret) return false;
+  const socket = new import_websocket.default(relayHostEndpoint(state), "hermes-relay-v1", { handshakeTimeout: 4e3 });
+  try {
+    return await withTimeout(new Promise((resolve) => {
+      let revokeSent = false;
+      socket.on("open", () => socket.send(relayHello(state)));
+      socket.on("message", (data) => {
+        let message;
+        try {
+          message = JSON.parse(String(data));
+        } catch {
+          return;
+        }
+        if (message?.t !== "host_ready" || revokeSent) return;
+        revokeSent = true;
+        socket.send(JSON.stringify({ t: "host_revoke" }));
+      });
+      socket.on("error", () => resolve(false));
+      socket.on("close", (code) => resolve(revokeSent && code === 1e3));
+    }), 5e3, "Relay revocation timed out");
+  } catch {
+    return false;
+  } finally {
+    socket.terminate();
+  }
+}
+__name(revokeRelayHost, "revokeRelayHost");
+var RelayHostClient = class {
+  static {
+    __name(this, "RelayHostClient");
+  }
+  socket;
+  retry;
+  attempt = 0;
+  ready = false;
+  stopped = false;
+  connections = /* @__PURE__ */ new Map();
+  state;
+  minter;
+  handleHttp;
+  endpoint;
+  hello;
+  constructor(state, minter, handleHttp) {
+    this.state = state;
+    this.minter = minter;
+    this.handleHttp = handleHttp;
+    this.endpoint = relayHostEndpoint(state);
+    this.hello = relayHello(state);
+    this.connect();
+  }
+  get connected() {
+    return this.ready && this.socket?.readyState === import_websocket.default.OPEN;
+  }
+  connect() {
+    const socket = new import_websocket.default(this.endpoint, "hermes-relay-v1", {
+      handshakeTimeout: 1e4,
+      maxPayload: MAX_RELAY_FRAME_BYTES
+    });
+    this.socket = socket;
+    let heartbeat;
+    let helloTimer;
+    let waitingForPong = false;
+    socket.on("open", () => {
+      socket.send(this.hello);
+      helloTimer = setTimeout(() => socket.terminate(), 1e4);
+      let previousTick = Date.now();
+      heartbeat = setInterval(() => {
+        const now = Date.now();
+        if (waitingForPong || Math.abs(now - previousTick - KEEPALIVE_MS) > 45e3) {
+          socket.terminate();
+          return;
+        }
+        previousTick = now;
+        waitingForPong = true;
+        socket.send("ping");
+      }, KEEPALIVE_MS);
+    });
+    socket.on("message", (data) => {
+      const raw = String(data);
+      if (raw === "pong") {
+        waitingForPong = false;
+        return;
+      }
+      if (raw === "ping") {
+        socket.send("pong");
+        return;
+      }
+      let message;
+      try {
+        message = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!message || typeof message !== "object") return;
+      if (message.t === "host_ready") {
+        clearTimeout(helloTimer);
+        this.ready = true;
+        this.attempt = 0;
+      } else if (this.ready) {
+        void this.handleMessage(message).catch(() => {
+        });
+      }
+    });
+    socket.on("error", () => socket.terminate());
+    socket.once("close", () => {
+      clearTimeout(helloTimer);
+      clearInterval(heartbeat);
+      this.socket = void 0;
+      this.ready = false;
+      for (const id of this.connections.keys()) this.removeConnection(id);
+      if (this.stopped) return;
+      const delays = [1e3, 2e3, 4e3, 8e3, 15e3, 3e4];
+      const base = delays[Math.min(this.attempt++, delays.length - 1)];
+      this.retry = setTimeout(() => this.connect(), base * (0.8 + Math.random() * 0.4));
+    });
+  }
+  removeConnection(id) {
+    const connection = this.connections.get(id);
+    this.connections.delete(id);
+    connection?.rpc?.upstream?.terminate();
+  }
+  send(id, connection, payload) {
+    if (this.connections.get(id) !== connection || !this.connected) return;
+    const envelope = connection.session.sealJson(payload);
+    this.socket?.send(JSON.stringify({ t: "e2ee", c: id, ...envelope }));
+  }
+  newConnection() {
+    const { hostId, token } = this.state;
+    return { session: new E2EESession({ hostId, token, direction: "h2c", randomBytes: crypto.randomBytes }) };
+  }
+  async handleMessage(message) {
+    const id = message.c;
+    if (typeof id !== "string" || !id) return;
+    if (message.t === "client_open") {
+      if (!this.connections.has(id)) this.connections.set(id, this.newConnection());
+      return;
+    }
+    if (message.t === "client_closed") {
+      this.removeConnection(id);
+      return;
+    }
+    if (message.t !== "e2ee" || typeof message.n !== "string" || typeof message.d !== "string") return;
+    const connection = this.connections.get(id) ?? this.newConnection();
+    const input = connection.session.openJson({ n: message.n, d: message.d });
+    this.connections.set(id, connection);
+    if (!input || typeof input !== "object") return;
+    if (input.ch === "ping") {
+      this.send(id, connection, { ch: "pong", ts: input.ts });
+    } else if (input.ch === "rpc") {
+      if (input.op === "open") await this.openRpc(id, connection, input.token);
+      if (input.op === "close") {
+        const upstream = connection.rpc?.upstream;
+        if (upstream?.readyState === import_websocket.default.OPEN) upstream.close();
+        else {
+          connection.rpc = void 0;
+          upstream?.terminate();
+        }
+      }
+      if (input.op === "frame" && typeof input.data === "string" && connection.rpc?.upstream?.readyState === import_websocket.default.OPEN) {
+        connection.rpc.upstream.send(input.data);
+      }
+    } else if (input.ch === "http") {
+      if (typeof input.id !== "string" && typeof input.id !== "number" || typeof input.method !== "string" || typeof input.path !== "string") return;
+      const encoded = typeof input.bodyBase64 === "string" ? input.bodyBase64 : "";
+      const maxEncodedLength = Math.ceil(MAX_UPLOAD_JSON_BYTES / 3) * 4;
+      let response;
+      try {
+        response = encoded.length > maxEncodedLength ? jsonResponse(400, { error: "body too large" }) : await this.handleHttp({
+          method: input.method,
+          path: input.path,
+          headers: relayHttpHeaders(input.headers),
+          bodyBytes: Buffer.from(encoded, "base64")
+        });
+      } catch {
+        response = jsonResponse(500, { error: "Bridge request failed" });
+      }
+      if (response.body.length > MAX_RELAY_HTTP_BODY_BYTES) {
+        response = jsonResponse(413, { error: "Response exceeds the relay frame limit" });
+      }
+      const { status, headers, body } = response;
+      this.send(id, connection, { ch: "http_res", id: input.id, status, headers, bodyBase64: body.toString("base64") });
+    }
+  }
+  async openRpc(id, connection, token) {
+    const error = /* @__PURE__ */ __name((status, message) => this.send(id, connection, { ch: "rpc", op: "error", status, message }), "error");
+    if (!tokenMatches(token, this.state.token)) {
+      error(401, "Unauthorized");
+      return;
+    }
+    if (connection.rpc) {
+      error(409, "RPC connection already open or opening");
+      return;
+    }
+    const rpc = {};
+    connection.rpc = rpc;
+    try {
+      const minted = await withTimeout(this.minter.mint(), GATEWAY_READY_TIMEOUT_MS, "Hermes gateway is not ready");
+      if (this.connections.get(id) !== connection || connection.rpc !== rpc) return;
+      const upstream = new import_websocket.default(minted.wsUrl, [PROTOCOL, TICKET_PREFIX + minted.ticket], { handshakeTimeout: 1e4 });
+      rpc.upstream = upstream;
+      let opened = false;
+      upstream.on("open", () => {
+        opened = true;
+        keepWebSocketAlive(upstream);
+        this.send(id, connection, { ch: "rpc", op: "opened" });
+      });
+      upstream.on("message", (data) => {
+        this.send(id, connection, { ch: "rpc", op: "frame", data: data.toString() });
+      });
+      upstream.on("error", () => upstream.terminate());
+      upstream.once("close", (code, reason) => {
+        if (connection.rpc !== rpc) return;
+        connection.rpc = void 0;
+        if (opened) {
+          this.send(id, connection, { ch: "rpc", op: "closed", code, reason: reason.toString() });
+        } else {
+          error(502, "Unable to connect to Hermes gateway");
+        }
+      });
+    } catch {
+      if (connection.rpc !== rpc) return;
+      connection.rpc = void 0;
+      error(503, "Hermes gateway is not ready");
+    }
+  }
+  close() {
+    this.stopped = true;
+    clearTimeout(this.retry);
+    for (const id of this.connections.keys()) this.removeConnection(id);
+    this.socket?.terminate();
+  }
+};
 async function startBridge(options) {
   const host = options?.host ?? "0.0.0.0";
   const requestedPort = options?.port ?? DEFAULT_BRIDGE_PORT;
@@ -9300,7 +10986,9 @@ async function startBridge(options) {
     explicitToken: options?.token || process.env.HERMES_BRIDGE_TOKEN,
     newToken: options?.newToken,
     publicUrl: options?.publicUrl,
-    clearPublicUrl: options?.clearPublicUrl
+    clearPublicUrl: options?.clearPublicUrl,
+    relayUrl: options?.relayUrl,
+    clearRelayUrl: options?.clearRelayUrl
   });
   const token = state.token;
   const minter = new TicketMinter(options?.hermesBin);
@@ -9327,10 +11015,10 @@ async function startBridge(options) {
     ...collectHostEndpoints(boundPort2, state.publicUrl, true),
     { label: "USB / adb reverse", url: `http://127.0.0.1:${boundPort2}`, rank: 9 }
   ], "currentEndpoints");
-  const isAuthorized = /* @__PURE__ */ __name((req) => {
-    const auth = String(req.headers.authorization || "");
+  const isAuthorized = /* @__PURE__ */ __name((headers) => {
+    const auth = String(headers.authorization || "");
     const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : void 0;
-    const sessionTok = typeof req.headers["x-hermes-session-token"] === "string" ? req.headers["x-hermes-session-token"].trim() : void 0;
+    const sessionTok = typeof headers["x-hermes-session-token"] === "string" ? headers["x-hermes-session-token"].trim() : void 0;
     return tokenMatches(bearer, token) || tokenMatches(sessionTok, token);
   }, "isAuthorized");
   const allowedBrowserOrigin = /* @__PURE__ */ __name((origin) => {
@@ -9339,51 +11027,159 @@ async function startBridge(options) {
     return /^https?:\/\/[^/]+:(8081|19006)$/.test(origin);
   }, "allowedBrowserOrigin");
   let boundPort = requestedPort;
-  const server = http.createServer(async (req, res) => {
+  let relay;
+  const handleBridgeHttpRequest = /* @__PURE__ */ __name(async ({ method, path: requestPath, headers, bodyBytes }) => {
+    const route = requestPath.split("?")[0];
+    if (method === "GET" && route === "/health") {
+      const { hermesActive, hermesChecking } = await minter.getHealthStatus(350);
+      return jsonResponse(200, {
+        ok: true,
+        service: "hermes-remote-bridge",
+        hostId: state.hostId,
+        name: os2.hostname(),
+        hermesActive,
+        ...hermesChecking ? { hermesChecking: true } : {},
+        relayUrl: state.relayUrl ?? null,
+        relayConnected: relay?.connected ?? false
+      });
+    }
+    const getEndpoints = method === "GET" && route === "/api/auth/endpoints";
+    const getDirs = method === "GET" && route === "/api/host/dirs";
+    const getFile = (method === "GET" || method === "HEAD") && route === "/api/host/file";
+    const mkdir = method === "POST" && route === "/api/host/mkdir";
+    const upload = method === "POST" && route === "/api/host/upload";
+    if (!getEndpoints && !getDirs && !getFile && !mkdir && !upload) {
+      return jsonResponse(404, { error: "Not found" });
+    }
+    if (!isAuthorized(headers)) return jsonResponse(401, { error: "Unauthorized" });
+    if (getEndpoints) {
+      const endpoints2 = currentEndpoints(boundPort).filter((e) => !e.url.includes("127.0.0.1") || host === "127.0.0.1");
+      return jsonResponse(200, {
+        ok: true,
+        hostId: state.hostId,
+        name: os2.hostname(),
+        urls: uniqueUrls(endpoints2.map((e) => e.url))
+      });
+    }
+    if (getDirs) {
+      const requested = new URL(requestPath, "http://bridge.local").searchParams.get("path") || "";
+      const target = requested ? path2.resolve(requested) : os2.homedir();
+      const roots = process.platform === "win32" ? "CDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((d) => d + ":\\").filter((d) => {
+        try {
+          return fs2.statSync(d).isDirectory();
+        } catch {
+          return false;
+        }
+      }) : ["/"];
+      try {
+        if (!requested && process.platform === "win32") {
+          return jsonResponse(200, {
+            ok: true,
+            path: "",
+            parent: null,
+            roots,
+            entries: roots.map((d) => ({ name: d, path: d, isDir: true }))
+          });
+        }
+        if (!fs2.statSync(target).isDirectory()) throw new Error("Not a directory");
+        const entries = fs2.readdirSync(target, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({ name: e.name, path: path2.join(target, e.name), isDir: true })).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 500);
+        return jsonResponse(200, {
+          ok: true,
+          path: target,
+          parent: path2.dirname(target) === target ? null : path2.dirname(target),
+          roots,
+          entries
+        });
+      } catch (e) {
+        return jsonResponse(400, { error: e instanceof Error ? e.message : "Unable to open directory" });
+      }
+    }
+    if (getFile) {
+      const query = new URL(requestPath, "http://bridge.local").searchParams;
+      const lookup = resolveHostImagePath(query.get("path") || "");
+      if (!lookup.ok) return jsonResponse(lookup.status, { error: lookup.error });
+      let body = Buffer.alloc(0);
+      try {
+        if (method !== "HEAD") {
+          const file = await fs2.promises.open(lookup.path, "r");
+          try {
+            const bytes = Buffer.alloc(lookup.size);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+              if (bytesRead === 0) break;
+              offset += bytesRead;
+            }
+            body = bytes.subarray(0, offset);
+          } finally {
+            await file.close();
+          }
+        }
+      } catch {
+        return jsonResponse(500, { error: "Failed to read image file" });
+      }
+      return {
+        status: 200,
+        headers: {
+          "content-type": lookup.mime,
+          "content-length": String(method === "HEAD" ? lookup.size : body.length),
+          "cache-control": "private, max-age=300"
+        },
+        body
+      };
+    }
+    if (mkdir) {
+      try {
+        const body = parseJsonBody(bodyBytes);
+        const parent = path2.resolve(String(body?.parent || os2.homedir()));
+        const name = String(body?.name || "").trim();
+        if (!name || name.includes("/") || name.includes("\\") || name === "." || name === ".." || process.platform === "win32" && name.includes(":")) {
+          throw new Error("Invalid folder name");
+        }
+        const target = path2.join(parent, name);
+        fs2.mkdirSync(target, { recursive: false });
+        return jsonResponse(200, { ok: true, path: target });
+      } catch (e) {
+        return jsonResponse(400, { error: e instanceof Error ? e.message : "Failed to create folder" });
+      }
+    }
+    try {
+      const body = parseJsonBody(bodyBytes, MAX_UPLOAD_JSON_BYTES);
+      const separators = process.platform === "win32" ? /[\\/:]/g : /[\\/]/g;
+      const rawName = String(body?.name || "file").replace(separators, "_").slice(0, 120) || "file";
+      if (rawName === "." || rawName === "..") throw new Error("Invalid file name");
+      const mime = String(body?.mime || "application/octet-stream");
+      const base64 = String(body?.dataBase64 || "");
+      if (!base64) throw new Error("Empty file");
+      const bytes = Buffer.from(base64, "base64");
+      if (bytes.length > 12 * 1024 * 1024) throw new Error("File exceeds 12 MB");
+      const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const dir = path2.join(os2.homedir(), ".hermes", "remote-uploads", day, crypto.randomBytes(6).toString("hex"));
+      fs2.mkdirSync(dir, { recursive: true });
+      const target = path2.join(dir, rawName);
+      fs2.writeFileSync(target, bytes, { flag: "wx" });
+      return jsonResponse(200, { ok: true, path: target, name: rawName, mime, size: bytes.length });
+    } catch (e) {
+      return jsonResponse(400, { error: e instanceof Error ? e.message : "Failed to upload file" });
+    }
+  }, "handleBridgeHttpRequest");
+  const server = http.createServer({ requireHostHeader: false }, async (req, res) => {
+    const requestPath = req.url || "/";
+    const reqPath = requestPath.split("?")[0];
+    if (req.httpVersion === "1.1" && !req.headers.host && reqPath !== "/pair-local") {
+      res.writeHead(400).end();
+      return;
+    }
     const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : void 0;
     if (allowedBrowserOrigin(requestOrigin) && requestOrigin) {
       res.setHeader("Access-Control-Allow-Origin", requestOrigin);
       res.setHeader("Vary", "Origin");
     }
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Hermes-Session-Token");
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
-      return;
-    }
-    const reqPath = (req.url || "/").split("?")[0];
-    if (req.method === "GET" && reqPath === "/health") {
-      const { hermesActive, hermesChecking } = await minter.getHealthStatus(350);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          service: "hermes-remote-bridge",
-          hostId: state.hostId,
-          name: os2.hostname(),
-          hermesActive,
-          ...hermesChecking ? { hermesChecking: true } : {}
-        })
-      );
-      return;
-    }
-    if (req.method === "GET" && reqPath === "/api/auth/endpoints") {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
-      const endpoints2 = currentEndpoints(boundPort).filter((e) => !e.url.includes("127.0.0.1") || host === "127.0.0.1");
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          hostId: state.hostId,
-          name: os2.hostname(),
-          urls: uniqueUrls(endpoints2.map((e) => e.url))
-        })
-      );
       return;
     }
     if (req.method === "POST" && reqPath === "/api/auth/pair-code") {
@@ -9399,7 +11195,7 @@ async function startBridge(options) {
       }
       let body;
       try {
-        body = await readJsonBody(req);
+        body = parseJsonBody(await readBodyBytes(req, MAX_JSON_BYTES));
       } catch {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Invalid JSON" }));
@@ -9423,19 +11219,20 @@ async function startBridge(options) {
           name: os2.hostname(),
           authMode: "bearer",
           token,
-          urls: uniqueUrls(endpoints2.map((e) => e.url))
+          urls: uniqueUrls(endpoints2.map((e) => e.url)),
+          ...state.relayUrl ? { relayUrl: state.relayUrl } : {}
         })
       );
       return;
     }
     if (req.method === "POST" && reqPath === "/api/auth/ws-ticket") {
-      if (!isAuthorized(req)) {
+      if (!isAuthorized(req.headers)) {
         res.writeHead(401, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Unauthorized" }));
         return;
       }
       try {
-        await minter.ensureReady();
+        await withTimeout(minter.ensureReady(), GATEWAY_READY_TIMEOUT_MS, "Hermes gateway is not ready");
       } catch (e) {
         minter.reset();
         res.writeHead(503, { "Content-Type": "application/json" });
@@ -9449,139 +11246,15 @@ async function startBridge(options) {
       res.end(JSON.stringify({ ticket, ttl_seconds: 60 }));
       return;
     }
-    if (req.method === "GET" && reqPath === "/api/host/dirs") {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
-      const query = new URL(req.url || "/", "http://bridge.local").searchParams;
-      const requested = query.get("path") || "";
-      const home = os2.homedir();
-      let target = requested ? path2.resolve(requested) : home;
-      const winRoots = process.platform === "win32" ? "CDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((d) => `${d}:\\`).filter((d) => {
-        try {
-          return fs2.statSync(d).isDirectory();
-        } catch {
-          return false;
-        }
-      }) : ["/"];
-      try {
-        if (!requested && process.platform === "win32") {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, path: "", parent: null, roots: winRoots, entries: winRoots.map((d) => ({ name: d, path: d, isDir: true })) }));
-          return;
-        }
-        const stat = fs2.statSync(target);
-        if (!stat.isDirectory()) throw new Error("Not a directory");
-        const entries = fs2.readdirSync(target, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({ name: e.name, path: path2.join(target, e.name), isDir: true })).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 500);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
-          ok: true,
-          path: target,
-          parent: path2.dirname(target) === target ? null : path2.dirname(target),
-          roots: winRoots,
-          entries
-        }));
-      } catch (e) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : "Unable to open directory" }));
-      }
-      return;
-    }
-    if ((req.method === "GET" || req.method === "HEAD") && reqPath === "/api/host/file") {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
-      const query = new URL(req.url || "/", "http://bridge.local").searchParams;
-      const lookup = resolveHostImagePath(query.get("path") || "");
-      if (!lookup.ok) {
-        res.writeHead(lookup.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: lookup.error }));
-        return;
-      }
-      res.writeHead(200, {
-        "Content-Type": lookup.mime,
-        "Content-Length": String(lookup.size),
-        "Cache-Control": "private, max-age=300"
-      });
-      if (req.method === "HEAD") {
-        res.end();
-        return;
-      }
-      const stream = fs2.createReadStream(lookup.path);
-      stream.on("error", () => {
-        if (!res.headersSent) {
-          res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Failed to read image file" }));
-        } else {
-          res.destroy();
-        }
-      });
-      stream.pipe(res);
-      return;
-    }
-    if (req.method === "POST" && reqPath === "/api/host/mkdir") {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
-      try {
-        const body = await readJsonBody(req);
-        const parent = path2.resolve(String(body?.parent || os2.homedir()));
-        const name = String(body?.name || "").trim();
-        if (!name || name.includes("/") || name.includes("\\") || name === "." || name === "..") {
-          throw new Error("Invalid folder name");
-        }
-        const target = path2.join(parent, name);
-        fs2.mkdirSync(target, { recursive: false });
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, path: target }));
-      } catch (e) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : "Failed to create folder" }));
-      }
-      return;
-    }
-    if (req.method === "POST" && reqPath === "/api/host/upload") {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
-      try {
-        const body = await readJsonBody(req, 16 * 1024 * 1024);
-        const rawName = String(body?.name || "file").replace(/[\\/]/g, "_").slice(0, 120) || "file";
-        const mime = String(body?.mime || "application/octet-stream");
-        const base64 = String(body?.dataBase64 || "");
-        if (!base64) throw new Error("Empty file");
-        const bytes = Buffer.from(base64, "base64");
-        if (bytes.length > 12 * 1024 * 1024) throw new Error("File exceeds 12 MB");
-        const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-        const dir = path2.join(os2.homedir(), ".hermes", "remote-uploads", day, crypto.randomBytes(6).toString("hex"));
-        fs2.mkdirSync(dir, { recursive: true });
-        const target = path2.join(dir, rawName);
-        fs2.writeFileSync(target, bytes);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, path: target, name: rawName, mime, size: bytes.length }));
-      } catch (e) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : "Failed to upload file" }));
-      }
-      return;
-    }
     if (req.method === "GET" && reqPath === "/pair-local") {
-      if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      if (!canShowLocalPairing(req)) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Loopback only" }));
         return;
       }
       const endpoints2 = currentEndpoints(boundPort).filter((e) => !e.url.includes("127.0.0.1") || host === "127.0.0.1");
       const urls = uniqueUrls(endpoints2.map((e) => e.url));
-      const link = buildPairingLink({ urls, token, name: os2.hostname(), hostId: state.hostId, auth: "bearer" });
+      const link = buildBridgePairingLink(state, urls.length ? urls : ["http://127.0.0.1:" + boundPort]);
       const svg = await import_qrcode.default.toString(link, {
         type: "svg",
         margin: 2,
@@ -9604,8 +11277,23 @@ async function startBridge(options) {
       );
       return;
     }
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Not found" }));
+    let bodyBytes = Buffer.alloc(0);
+    if (req.method === "POST" && isAuthorized(req.headers) && (reqPath === "/api/host/mkdir" || reqPath === "/api/host/upload")) {
+      try {
+        bodyBytes = await readBodyBytes(req, reqPath === "/api/host/upload" ? MAX_UPLOAD_JSON_BYTES : MAX_JSON_BYTES);
+      } catch {
+        const response2 = jsonResponse(400, { error: "body too large" });
+        res.writeHead(response2.status, response2.headers).end(response2.body);
+        return;
+      }
+    }
+    const response = await handleBridgeHttpRequest({
+      method: req.method || "GET",
+      path: requestPath,
+      headers: req.headers,
+      bodyBytes
+    }).catch(() => jsonResponse(500, { error: "Bridge request failed" }));
+    res.writeHead(response.status, response.headers).end(response.body);
   });
   const wss = new import_websocket_server.default({
     noServer: true,
@@ -9633,14 +11321,15 @@ async function startBridge(options) {
     bridgeTickets.delete(bridgeTicket);
     let minted;
     try {
-      minted = await minter.mint();
+      minted = await withTimeout(minter.mint(), GATEWAY_READY_TIMEOUT_MS, "Hermes gateway is not ready");
     } catch {
       minter.reset();
       socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
       socket.destroy();
       return;
     }
-    const upstream = new import_websocket.default(minted.wsUrl, [PROTOCOL, `${TICKET_PREFIX}${minted.ticket}`]);
+    if (socket.destroyed) return;
+    const upstream = new import_websocket.default(minted.wsUrl, [PROTOCOL, TICKET_PREFIX + minted.ticket], { handshakeTimeout: 1e4 });
     activeSockets.add(upstream);
     let upgraded = false;
     let cleaned = false;
@@ -9662,33 +11351,40 @@ async function startBridge(options) {
     }, "cleanupEarly");
     upstream.once("error", cleanupEarly);
     upstream.once("close", cleanupEarly);
+    socket.once("close", cleanupEarly);
     upstream.once("open", () => {
       if (socket.destroyed) {
         cleanupEarly();
         return;
       }
       upgraded = true;
+      socket.off("close", cleanupEarly);
       wss.handleUpgrade(req, socket, head, (client) => {
         activeSockets.add(client);
-        const closeBoth = /* @__PURE__ */ __name((code, reason) => {
+        upstream.off("error", cleanupEarly);
+        upstream.off("close", cleanupEarly);
+        let closed = false;
+        const closeBoth = /* @__PURE__ */ __name((code, reason, terminate = false) => {
+          if (closed) return;
+          closed = true;
+          clearClientHeartbeat();
+          clearUpstreamHeartbeat();
           activeSockets.delete(client);
           activeSockets.delete(upstream);
           const safeCode = code && code >= 1e3 && code <= 4999 && code !== 1004 && code !== 1005 && code !== 1006 ? code : void 0;
-          try {
-            if (client.readyState === import_websocket.default.OPEN || client.readyState === import_websocket.default.CONNECTING) {
-              if (safeCode) client.close(safeCode, reason);
-              else client.close();
+          for (const ws of [client, upstream]) {
+            try {
+              if (terminate) ws.terminate();
+              else if (ws.readyState === import_websocket.default.OPEN || ws.readyState === import_websocket.default.CONNECTING) {
+                ws.close(safeCode, safeCode ? reason : void 0);
+              }
+            } catch {
             }
-          } catch {
-          }
-          try {
-            if (upstream.readyState === import_websocket.default.OPEN || upstream.readyState === import_websocket.default.CONNECTING) {
-              if (safeCode) upstream.close(safeCode, reason);
-              else upstream.close();
-            }
-          } catch {
           }
         }, "closeBoth");
+        const onMiss = /* @__PURE__ */ __name(() => closeBoth(void 0, void 0, true), "onMiss");
+        const clearClientHeartbeat = keepWebSocketAlive(client, onMiss);
+        const clearUpstreamHeartbeat = keepWebSocketAlive(upstream, onMiss);
         client.on("message", (data, isBinary) => {
           if (upstream.readyState === import_websocket.default.OPEN) {
             upstream.send(data, { binary: isBinary });
@@ -9715,6 +11411,7 @@ async function startBridge(options) {
   });
   const addr = server.address();
   boundPort = typeof addr === "object" && addr ? addr.port : requestedPort;
+  if (state.relayUrl) relay = new RelayHostClient(state, minter, handleBridgeHttpRequest);
   const endpoints = currentEndpoints(boundPort);
   const nonLoopbackUrls = uniqueUrls(
     endpoints.filter((e) => !e.url.includes("127.0.0.1") || host === "127.0.0.1").map((e) => e.url)
@@ -9722,8 +11419,10 @@ async function startBridge(options) {
   const lanCode = formatCode(state.pairSecret, 4);
   const directIp = endpoints.find((e) => e.ip?.startsWith("100."))?.ip || endpoints.find((e) => e.ip && e.ip !== "127.0.0.1")?.ip;
   const directCode = directIp ? encodeDirectPairCode(directIp, boundPort, decodeBytesBase32(state.pairSecret, 5)) : null;
-  const pairLinks = nonLoopbackUrls.length > 0 ? [buildPairingLink({ urls: nonLoopbackUrls, token, name: os2.hostname(), hostId: state.hostId, auth: "bearer" })] : [];
+  const pairLinks = nonLoopbackUrls.length > 0 || state.relayUrl ? [buildBridgePairingLink(state, nonLoopbackUrls.length ? nonLoopbackUrls : ["http://127.0.0.1:" + boundPort])] : [];
   const close = /* @__PURE__ */ __name(async () => {
+    relay?.close();
+    minter.close();
     for (const sock of [...activeSockets]) {
       try {
         sock.terminate();
@@ -9733,7 +11432,6 @@ async function startBridge(options) {
     activeSockets.clear();
     await new Promise((resolve) => wss.close(() => resolve()));
     await new Promise((resolve) => server.close(() => resolve()));
-    minter.close();
   }, "close");
   return {
     port: boundPort,
@@ -9744,6 +11442,10 @@ async function startBridge(options) {
     directCode,
     urls: endpoints.map(({ label, url, ip }) => ({ label, url, ip })),
     pairLinks,
+    relayUrl: state.relayUrl,
+    get relayConnected() {
+      return relay?.connected ?? false;
+    },
     close
   };
 }
@@ -9752,13 +11454,7 @@ async function printPairingBanner(params) {
   const { port, state, endpoints, running } = params;
   const nonLoopback = uniqueUrls(endpoints.filter((e) => !e.url.includes("127.0.0.1")).map((e) => e.url));
   const linkUrls = nonLoopback.length ? nonLoopback : [`http://127.0.0.1:${port}`];
-  const pairLink = buildPairingLink({
-    urls: linkUrls,
-    token: state.token,
-    name: os2.hostname(),
-    hostId: state.hostId,
-    auth: "bearer"
-  });
+  const pairLink = buildBridgePairingLink(state, linkUrls);
   const lanCode = formatCode(state.pairSecret, 4);
   const directIp = endpoints.find((e) => e.ip?.startsWith("100."))?.ip || endpoints.find((e) => e.ip && e.ip !== "127.0.0.1")?.ip;
   const directCode = directIp ? encodeDirectPairCode(directIp, port, decodeBytesBase32(state.pairSecret, 5)) : null;
@@ -9794,6 +11490,10 @@ var IMAGE_MIME_BY_EXT = {
   ".bmp": "image/bmp"
 };
 var MAX_HOST_IMAGE_BYTES = 25 * 1024 * 1024;
+function isSensitiveImagePath(candidate) {
+  return candidate.toLowerCase().split(/[\\/]+/).some((segment) => segment === ".ssh" || segment === ".gnupg" || segment.startsWith("remote-bridge"));
+}
+__name(isSensitiveImagePath, "isSensitiveImagePath");
 function resolveHostImagePath(rawParam) {
   let candidate = String(rawParam || "").trim();
   while (candidate.length >= 2 && (candidate.startsWith('"') && candidate.endsWith('"') || candidate.startsWith("'") && candidate.endsWith("'") || candidate.startsWith("`") && candidate.endsWith("`"))) {
@@ -9812,23 +11512,27 @@ function resolveHostImagePath(rawParam) {
     candidate = path2.join(os2.homedir(), candidate.slice(2));
   }
   const resolved = path2.resolve(candidate);
-  const segments = resolved.toLowerCase().split(/[\\/]+/).filter(Boolean);
-  if (segments.some((seg) => seg === ".ssh" || seg === ".gnupg" || seg.startsWith("remote-bridge"))) {
+  if (isSensitiveImagePath(resolved)) {
     return { ok: false, status: 403, error: "Access to sensitive path denied" };
   }
-  const mime = IMAGE_MIME_BY_EXT[path2.extname(resolved).toLowerCase()];
-  if (!mime) {
+  if (!IMAGE_MIME_BY_EXT[path2.extname(resolved).toLowerCase()]) {
     return { ok: false, status: 403, error: "Only image files are allowed" };
   }
   try {
-    const stat = fs2.statSync(resolved);
+    const realPath = fs2.realpathSync(resolved);
+    if (isSensitiveImagePath(realPath)) {
+      return { ok: false, status: 403, error: "Access to sensitive path denied" };
+    }
+    const mime = IMAGE_MIME_BY_EXT[path2.extname(realPath).toLowerCase()];
+    if (!mime) return { ok: false, status: 403, error: "Only image files are allowed" };
+    const stat = fs2.statSync(realPath);
     if (!stat.isFile()) {
       return { ok: false, status: 404, error: "Image file not found" };
     }
     if (stat.size > MAX_HOST_IMAGE_BYTES) {
       return { ok: false, status: 413, error: "Image exceeds 25 MB limit" };
     }
-    return { ok: true, path: resolved, mime, size: stat.size };
+    return { ok: true, path: realPath, mime, size: stat.size };
   } catch {
     return { ok: false, status: 404, error: "Image file not found" };
   }
@@ -10193,6 +11897,10 @@ function parseCliArgs(argv) {
   let supervised = false;
   let publicUrl;
   let clearPublicUrl = false;
+  let relayUrl;
+  let clearRelayUrl = false;
+  let configureRelay = false;
+  let revokeRelay = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--host" && argv[i + 1]) host = argv[++i];
@@ -10205,8 +11913,32 @@ function parseCliArgs(argv) {
     else if (arg === "--supervised") supervised = true;
     else if (arg === "--public-url" && argv[i + 1]) publicUrl = argv[++i];
     else if (arg === "--clear-public-url") clearPublicUrl = true;
+    else if (arg === "--relay-url") {
+      if (!argv[i + 1] || argv[i + 1].startsWith("--")) throw new Error("--relay-url requires a URL");
+      relayUrl = argv[++i];
+      clearRelayUrl = false;
+    } else if (arg === "--clear-relay-url") {
+      clearRelayUrl = true;
+      relayUrl = void 0;
+    } else if (arg === "--configure-relay") configureRelay = true;
+    else if (arg === "--revoke-relay-host") revokeRelay = true;
   }
-  return { host, port, token, newToken, printPair, installStartup, uninstallStartup, supervised, publicUrl, clearPublicUrl };
+  return {
+    host,
+    port,
+    token,
+    newToken,
+    printPair,
+    installStartup,
+    uninstallStartup,
+    supervised,
+    publicUrl,
+    clearPublicUrl,
+    relayUrl,
+    clearRelayUrl,
+    configureRelay,
+    revokeRelay
+  };
 }
 __name(parseCliArgs, "parseCliArgs");
 async function runSupervisedLoop(opts) {
@@ -10306,6 +12038,17 @@ __name(runSupervisedLoop, "runSupervisedLoop");
 var isMain = process.argv[1] && import.meta.url === pathToFileURL(path2.resolve(process.argv[1])).href;
 if (isMain) {
   const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.revokeRelay) {
+    const saved = readValidStateFile(stateFilePath()) ?? readValidStateFile(backupStateFilePath());
+    const revoked = saved?.hostId && saved.token && saved.pairSecret && saved.relayUrl && saved.relayHostSecret ? await revokeRelayHost({ ...saved, hostId: saved.hostId, token: saved.token, pairSecret: saved.pairSecret }) : false;
+    console.log(JSON.stringify({ revoked }));
+    process.exit(0);
+  }
+  if (opts.configureRelay) {
+    const state = loadOrCreateBridgeState(opts);
+    console.log(JSON.stringify({ relayUrl: state.relayUrl ?? null }));
+    process.exit(0);
+  }
   if (opts.uninstallStartup) {
     uninstallBridgeStartup(opts.port);
     process.exit(0);
@@ -10315,7 +12058,9 @@ if (isMain) {
       explicitToken: opts.token,
       newToken: opts.newToken,
       publicUrl: opts.publicUrl,
-      clearPublicUrl: opts.clearPublicUrl
+      clearPublicUrl: opts.clearPublicUrl,
+      relayUrl: opts.relayUrl,
+      clearRelayUrl: opts.clearRelayUrl
     });
     installBridgeStartup(opts.port);
     await new Promise((r) => setTimeout(r, 2200));
@@ -10328,6 +12073,7 @@ if (isMain) {
     process.exit(0);
   }
   if (opts.supervised) {
+    if (opts.relayUrl || opts.clearRelayUrl || opts.newToken) loadOrCreateBridgeState(opts);
     await runSupervisedLoop(opts);
     process.exit(0);
   }
@@ -10336,7 +12082,9 @@ if (isMain) {
       explicitToken: opts.token,
       newToken: opts.newToken,
       publicUrl: opts.publicUrl,
-      clearPublicUrl: opts.clearPublicUrl
+      clearPublicUrl: opts.clearPublicUrl,
+      relayUrl: opts.relayUrl,
+      clearRelayUrl: opts.clearRelayUrl
     });
     const endpoints = [
       ...collectHostEndpoints(opts.port, state.publicUrl, true),
@@ -10391,5 +12139,11 @@ if (isMain) {
 export {
   collectHostEndpoints,
   loadOrCreateBridgeState,
+  revokeRelayHost,
   startBridge
 };
+/*! Bundled license information:
+
+@noble/ciphers/utils.js:
+  (*! noble-ciphers - MIT License (c) 2023 Paul Miller (paulmillr.com) *)
+*/

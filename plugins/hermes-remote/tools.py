@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from urllib.parse import urlencode
 
 BRIDGE_PORT = 8765
 ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -42,13 +43,24 @@ def _resolve_default_project():
 
 
 PROJECT = _resolve_default_project()
+RELAY_URL = ''
 
 
-def configure(project=None):
-    global PROJECT
+def configure(project=None, relay_url=None):
+    global PROJECT, RELAY_URL
     text = (str(project) if project is not None else '').strip()
     if text:
         PROJECT = os.path.abspath(os.path.expanduser(text))
+    if relay_url is not None:
+        RELAY_URL = str(relay_url).strip()
+
+
+def _bridge_env():
+    env = dict(os.environ)
+    env['HERMES_HOME'] = _hermes_home()
+    if RELAY_URL and not env.get('HERMES_RELAY_URL'):
+        env['HERMES_RELAY_URL'] = RELAY_URL
+    return env
 
 
 def _hermes_home():
@@ -222,10 +234,11 @@ def _direct_code(ip, port, secret):
     return _group(_b32(bytes(octets) + port_bytes + raw), 6)
 
 
-def _http_json(path, timeout=4.0):
+def _http_json(path, timeout=4.0, token=None):
     url = 'http://127.0.0.1:%d%s' % (BRIDGE_PORT, path)
+    headers = {'Authorization': 'Bearer ' + token} if token else {}
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as res:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as res:
             return json.loads(res.read().decode('utf-8', 'replace'))
     except Exception:
         return None
@@ -246,13 +259,25 @@ def _settled_health():
     return health
 
 
+def _relay_details(state, health):
+    configured = '' if state.get('relayDisabled') else (
+        state.get('relayUrl') or os.environ.get('HERMES_RELAY_URL') or RELAY_URL
+    )
+    return {
+        'relayUrl': (health.get('relayUrl') if 'relayUrl' in health else configured) or '',
+        'relayConnected': bool(health.get('relayConnected')),
+    }
+
+
 def _pair_details():
     state = _load_state()
     health = _settled_health() or {}
     secret = state.get('pairSecret', '')
     lan = _lan_code(secret)
     direct = ''
-    for url in health.get('urls') or []:
+    endpoints = _http_json('/api/auth/endpoints', token=state['token']) if state.get('token') else None
+    urls = (endpoints or {}).get('urls') or health.get('urls') or []
+    for url in urls:
         match = re.match(r'^https?://([^:/]+):(\d+)', str(url))
         if match and not match.group(1).startswith('127.'):
             direct = _direct_code(match.group(1), int(match.group(2)), secret)
@@ -266,10 +291,26 @@ def _pair_details():
         'hostId': state.get('hostId', health.get('hostId', '')),
         'lanCode': lan,
         'directCode': direct,
-        'urls': health.get('urls') or [],
+        'urls': urls,
         'hermesActive': bool(health.get('hermesActive', False)),
         'autostartInstalled': _autostart_installed(),
+        **_relay_details(state, health),
     }
+
+
+def local_pair_link(info):
+    """Build a bearer pairing link for local display only."""
+    state = _load_state()
+    if not state.get('token') or not state.get('hostId'):
+        return ''
+    urls = info.get('urls') or ['http://127.0.0.1:%d' % BRIDGE_PORT]
+    params = {
+        'urls': ','.join(urls), 'url': urls[0], 'token': state['token'],
+        'name': socket.gethostname(), 'hostId': state['hostId'], 'auth': 'bearer',
+    }
+    if info.get('relayUrl'):
+        params['relay'] = info['relayUrl']
+    return 'hermesremote://pair?' + urlencode(params)
 
 
 def _ok(**kwargs):
@@ -290,6 +331,7 @@ def remote_pair_status(args=None, **kwargs):
             bridgeScript=script_path,
             bundledBridge=script_path.endswith('.mjs'),
             autostartInstalled=_autostart_installed(),
+            **_relay_details(state, health or {}),
         )
     except Exception as exc:
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
@@ -335,8 +377,7 @@ def remote_pair_start(args=None, **kwargs):
                 os.remove(_stop_marker_path())
         except Exception:
             pass
-        env = dict(os.environ)
-        env['HERMES_HOME'] = _hermes_home()
+        env = _bridge_env()
         raw_flags = (
             getattr(subprocess, 'DETACHED_PROCESS', 0)
             | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
@@ -434,8 +475,7 @@ def remote_pair_autostart(args=None, **kwargs):
                 'success': False,
                 'error': 'Bridge script not found: %s' % script_path,
             }, ensure_ascii=False)
-        env = dict(os.environ)
-        env['HERMES_HOME'] = _hermes_home()
+        env = _bridge_env()
         flag = '--install-startup' if enabled else '--uninstall-startup'
         try:
             proc = subprocess.run(
@@ -465,10 +505,78 @@ def remote_pair_autostart(args=None, **kwargs):
         return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
 
 
+def _run_relay_command(flags, project=None):
+    script_path, workdir, node_flags = _resolve_bridge_script(project)
+    proc = subprocess.run(
+        [_resolve_node(), *node_flags, script_path, '--print-pair', *flags],
+        cwd=workdir,
+        env=_bridge_env(),
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        timeout=8,
+    )
+    if proc.returncode:
+        raise RuntimeError('Bridge could not update the relay settings. Use an HTTP, HTTPS, WS, or WSS URL without credentials.')
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        raise RuntimeError('The installed bridge needs an update to support relay settings.') from None
+
+
+def _wait_for_bridge_stop():
+    for _ in range(12):
+        try:
+            with socket.create_connection(('127.0.0.1', BRIDGE_PORT), timeout=0.4):
+                pass
+        except OSError:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def remote_pair_relay(args=None, **kwargs):
+    """Inspect, enable, or disable the outbound relay."""
+    try:
+        value = (args or {}).get('value', 'status')
+        if not isinstance(value, str) or not value.strip():
+            return json.dumps({'success': False, 'error': 'Provide a relay URL, off, or status.'})
+        value = value.strip()
+        health = _http_json('/health', timeout=1.0) or {}
+        if value.lower() == 'status':
+            return _ok(**_relay_details(_load_state(), health))
+        project = kwargs.get('project')
+        flags = ['--clear-relay-url'] if value.lower() == 'off' else ['--relay-url', value]
+        configured = _run_relay_command(['--configure-relay', *flags], project)
+        if health.get('service') == 'hermes-remote-bridge' and (
+            (health.get('relayUrl') or '') != (configured.get('relayUrl') or '')
+        ):
+            remote_pair_stop({})
+            if not _wait_for_bridge_stop():
+                return json.dumps({'success': False, 'error': 'Relay settings were saved, but the bridge could not be restarted.'})
+            started = json.loads(remote_pair_start({}, **kwargs))
+            if not started.get('success'):
+                return json.dumps(started, ensure_ascii=False)
+            return _ok(relayUrl=started.get('relayUrl', ''), relayConnected=bool(started.get('relayConnected')))
+        return _ok(relayUrl=configured.get('relayUrl') or '', relayConnected=bool(health.get('relayConnected')))
+    except Exception as exc:
+        return json.dumps({'success': False, 'error': str(exc)}, ensure_ascii=False)
+
+
 def remote_pair_unpair(args=None, **kwargs):
     """Stop the bridge and delete its credentials so paired phones lose access."""
     try:
         stopped = json.loads(remote_pair_stop({}))
+        if not _wait_for_bridge_stop():
+            return json.dumps({'success': False, 'error': 'Could not stop the bridge to revoke pairing.'})
+        state = _load_state()
+        relay_revoked = False
+        if state.get('relayUrl') and state.get('relayHostSecret'):
+            try:
+                relay_revoked = bool(_run_relay_command(['--revoke-relay-host'], kwargs.get('project')).get('revoked'))
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                pass
         removed = False
         for candidate in (_state_path(), _backup_state_path()):
             if os.path.isfile(candidate):
@@ -477,6 +585,7 @@ def remote_pair_unpair(args=None, **kwargs):
         return _ok(
             stopped=bool(stopped.get('stopped')),
             credentialsRemoved=removed,
+            relayRevoked=relay_revoked,
             note='Paired phones will need to pair again. Run `hermes remote autostart off` if you also want to disable login auto-start.',
         )
     except Exception as exc:
@@ -489,6 +598,7 @@ HANDLERS = {
     'remote_pair_start': remote_pair_start,
     'remote_pair_stop': remote_pair_stop,
     'remote_pair_autostart': remote_pair_autostart,
+    'remote_pair_relay': remote_pair_relay,
     'remote_pair_unpair': remote_pair_unpair,
 }
 
@@ -499,8 +609,7 @@ def terminal_pair_banner():
         script_path, workdir, flags = _resolve_bridge_script()
         if not os.path.isfile(script_path):
             return ''
-        env = dict(os.environ)
-        env['HERMES_HOME'] = _hermes_home()
+        env = _bridge_env()
         proc = subprocess.run(
             [_resolve_node(), *flags, script_path, '--print-pair', '--port', str(BRIDGE_PORT)],
             cwd=workdir,

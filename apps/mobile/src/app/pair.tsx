@@ -3,8 +3,9 @@ import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Card } from '../components/ui';
-import { connectSmartRemote, uniqueUrls } from '../lib/hermes/connect';
+import { testPairingConnection, uniqueUrls } from '../lib/hermes/connect';
 import { useGateways } from '../lib/hermes/context';
+import { normalizeRelayUrl } from '../lib/hermes/relayClient';
 import type { AuthMode, GatewayConfig } from '../lib/hermes/types';
 import { useI18n } from '../lib/i18n';
 import { theme } from '../theme';
@@ -15,6 +16,7 @@ export default function PairScreen() {
   const params = useLocalSearchParams<{
     urls?: string;
     url?: string;
+    relay?: string;
     token?: string;
     name?: string;
     hostId?: string;
@@ -31,15 +33,17 @@ export default function PairScreen() {
         .map((s) => s.trim())
         .filter(Boolean);
       const urls = uniqueUrls([...multi, params.url ? String(params.url) : undefined]);
-      if (urls.length === 0) throw new Error(tx('URL pairing tidak ditemukan', 'Pairing URL not found'));
+      const relayUrl = params.relay ? normalizeRelayUrl(String(params.relay)) : undefined;
+      if (urls.length === 0 && !relayUrl) throw new Error(tx('URL pairing tidak ditemukan', 'Pairing URL not found'));
       const token = String(params.token || '');
       const auth: AuthMode = params.auth === 'session' || params.auth === 'none' ? params.auth : token ? 'bearer' : 'none';
       const hostId = params.hostId ? String(params.hostId) : undefined;
-      return { url: urls[0], urls, token, auth, hostId, name: String(params.name || '') || urls[0] };
+      const primaryUrl = urls[0] || relayUrl!;
+      return { url: primaryUrl, urls, relayUrl, token, auth, hostId, name: String(params.name || '') || primaryUrl };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
-  }, [params.urls, params.url, params.token, params.name, params.hostId, params.auth, tx]);
+  }, [params.urls, params.url, params.relay, params.token, params.name, params.hostId, params.auth, tx]);
 
   const pair = async () => {
     if ('error' in parsed) return;
@@ -53,10 +57,10 @@ export default function PairScreen() {
         baseUrl: parsed.url,
         urls: parsed.urls,
         hostId: parsed.hostId,
+        relayUrl: parsed.relayUrl,
         authMode: parsed.auth,
       };
-      const { socket, activeUrl, syncedUrls } = await connectSmartRemote(probeConfig, parsed.token || null);
-      socket.close();
+      const { activeUrl, syncedUrls } = await testPairingConnection(probeConfig, parsed.token || null);
 
       const id = await addGateway(
         {
@@ -66,6 +70,7 @@ export default function PairScreen() {
           baseUrl: activeUrl,
           urls: syncedUrls?.length ? syncedUrls : parsed.urls,
           hostId: parsed.hostId,
+          relayUrl: parsed.relayUrl,
           authMode: parsed.auth,
         },
         parsed.token,
@@ -90,10 +95,13 @@ export default function PairScreen() {
           <Card>
             <Text style={styles.label}>{tx('Nama', 'Name')}</Text>
             <Text style={styles.value}>{parsed.name}</Text>
-            <Text style={styles.label}>{tx(`Jalur (${parsed.urls.length})`, `Routes (${parsed.urls.length})`)}</Text>
+            <Text style={styles.label}>{tx(`Jalur (${parsed.urls.length + (parsed.relayUrl ? 1 : 0)})`, `Routes (${parsed.urls.length + (parsed.relayUrl ? 1 : 0)})`)}</Text>
             {parsed.urls.map((u) => (
               <Text key={u} style={styles.value}>{u}</Text>
             ))}
+            {parsed.relayUrl ? (
+              <Text style={styles.value}>{`Relay E2EE: ${parsed.relayUrl}`}</Text>
+            ) : null}
             <Text style={styles.label}>{tx('Autentikasi', 'Auth')}</Text>
             <Text style={styles.value}>
               {parsed.auth}{parsed.token ? tx(' (token tersedia)', ' (token present)') : ''}

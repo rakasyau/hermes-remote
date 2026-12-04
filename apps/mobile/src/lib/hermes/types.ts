@@ -1,6 +1,6 @@
 export type GatewayKind = 'remote' | 'local';
 export type AuthMode = 'bearer' | 'session' | 'none';
-export type NetworkVia = 'lan' | 'tailscale' | 'public' | 'local';
+export type NetworkVia = 'lan' | 'tailscale' | 'public' | 'local' | 'relay';
 export type GatewayConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 export type HostStatus = {
@@ -20,6 +20,8 @@ export type GatewayConfig = {
   baseUrl: string;
   /** Additional reachable origins (LAN Wi-Fi, Tailscale, Public Tunnel) tried automatically */
   urls?: string[];
+  /** Outbound relay origin, kept separate from direct bridge endpoints. */
+  relayUrl?: string;
   /** Stable host identifier from ~/.hermes/remote-bridge.json */
   hostId?: string;
   authMode: AuthMode;

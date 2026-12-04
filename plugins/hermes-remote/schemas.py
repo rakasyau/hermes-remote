@@ -3,13 +3,17 @@
 ALL = [
     {
         'name': 'remote_pair_status',
-        'description': 'Check whether the Hermes Remote Bridge is running, whether the local Hermes gateway is reachable, and whether OS login auto-start is installed.',
+        'description': 'Check the Hermes Remote Bridge, local gateway, relay connection, and OS login auto-start status.',
         'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
     },
     {
         'name': 'remote_pair_info',
-        'description': 'Get pairing QR details, 8-character Wi-Fi/LAN code, cross-network code, and detected host URLs. Never returns bearer tokens.',
-        'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
+        'description': 'Get pairing codes, detected host URLs, and relay status. Never returns bearer tokens.',
+        'parameters': {
+            'type': 'object',
+            'properties': {'autoStart': {'type': 'boolean', 'description': 'Start the bridge if stopped. Defaults to true.'}},
+            'additionalProperties': False,
+        },
     },
     {
         'name': 'remote_pair_start',
@@ -33,6 +37,17 @@ ALL = [
                 },
             },
             'required': ['enabled'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'remote_pair_relay',
+        'description': 'Inspect the outbound relay, set its URL, or turn it off.',
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'value': {'type': 'string', 'description': 'Relay URL, off, or status. Defaults to status.'},
+            },
             'additionalProperties': False,
         },
     },

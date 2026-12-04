@@ -90,6 +90,7 @@ export default function ChatScreen() {
     connect,
     ensureConnected,
     getConnection,
+    getActiveVia,
     gateways,
     connectionStates,
     socketEpoch,
@@ -99,6 +100,9 @@ export default function ChatScreen() {
   const gateway = gateways.find((g) => g.id === gatewayId);
   const gwBaseUrl = gateway?.baseUrl;
   const gwAuthMode = gateway?.authMode;
+  const gwHostId = gateway?.hostId;
+  const gwRelayUrl = gateway?.relayUrl;
+  const activeVia = gatewayId ? getActiveVia(gatewayId) : undefined;
   const [gatewayToken, setGatewayToken] = useState<string | null>(null);
 
   useEffect(() => {
@@ -117,9 +121,17 @@ export default function ChatScreen() {
   }, [gatewayId]);
 
   const mediaConn = useMemo<MediaConnectionInfo | null>(() => {
-    if (!gwBaseUrl) return null;
-    return { baseUrl: gwBaseUrl, authMode: gwAuthMode, token: gatewayToken };
-  }, [gwBaseUrl, gwAuthMode, gatewayToken]);
+    if (!gwBaseUrl && !gwRelayUrl) return null;
+    return {
+      baseUrl: gwBaseUrl,
+      authMode: gwAuthMode,
+      token: gatewayToken,
+      gatewayId,
+      hostId: gwHostId,
+      relayUrl: gwRelayUrl,
+      via: activeVia,
+    };
+  }, [gwBaseUrl, gwAuthMode, gatewayToken, gatewayId, gwHostId, gwRelayUrl, activeVia]);
   const profileRef = useRef<string | undefined>(undefined);
   useEffect(() => { profileRef.current = gateway?.profile; }, [gateway?.profile]);
 
@@ -161,8 +173,16 @@ export default function ChatScreen() {
   const listRef = useRef<FlatList<DisplayTranscriptEntry>>(null);
   const liveReasoningRef = useRef('');
   const displayEntries = useMemo(() => groupTranscriptItems(messages), [messages]);
+  const messagesCountRef = useRef(0);
+  useEffect(() => { messagesCountRef.current = messages.length; }, [messages.length]);
   const generationRef = useRef<number>(0);
   const revisionRef = useRef<number>(0);
+  const lastSeqRef = useRef<number>(0);
+  const replayEpochRef = useRef<string | null>(null);
+  useEffect(() => {
+    lastSeqRef.current = 0;
+    replayEpochRef.current = null;
+  }, [sid]);
   const disposedRef = useRef(false);
   const cleanupRef = useRef<(() => void) | null>(null);
   const scrollOffsetRef = useRef(0);
@@ -300,6 +320,16 @@ export default function ChatScreen() {
 
     if (frame.method === 'event') {
       const type = String(frame.params?.type || '');
+      if (type === 'gateway.ready') {
+        const nextEpoch = frame.params?.payload?.replay_epoch;
+        if (typeof nextEpoch === 'string' && nextEpoch) {
+          if (replayEpochRef.current && replayEpochRef.current !== nextEpoch) {
+            lastSeqRef.current = 0;
+          }
+          replayEpochRef.current = nextEpoch;
+        }
+        return;
+      }
       if (type === 'request.cancel') {
         const reqId = frame.params?.payload?.id ?? frame.params?.payload?.request_id ?? frame.params?.id;
         if (reqId !== undefined) {
@@ -309,6 +339,11 @@ export default function ChatScreen() {
       }
       const eventSession = frame.params?.session_id;
       if (eventSession && eventSession !== targetSid) return;
+      if (typeof frame.params?.seq === 'number' && Number.isFinite(frame.params.seq)) {
+        if (frame.params.seq > lastSeqRef.current) {
+          lastSeqRef.current = frame.params.seq;
+        }
+      }
 
       const payload = frame.params?.payload || {};
       const gen = frame.params?.execution_generation ?? payload.execution_generation;
@@ -657,12 +692,87 @@ export default function ChatScreen() {
         if (disposedRef.current) return;
         setRpc(null);
         clearTurnProgress();
-        setStatus(en ? 'Connection lost — tap Reconnect' : 'Koneksi terputus — ketuk Sambung ulang');
+        setStatus(en ? 'Connection interrupted — reconnecting…' : 'Koneksi terputus — menyambung ulang…');
       });
       cleanupRef.current = () => {
         unlistenFrame();
         unlistenClose();
       };
+
+      const socketEpochValue = socket.getReplayEpoch();
+      const canTryWarmReplay =
+        messagesCountRef.current > 0
+        && lastSeqRef.current > 0
+        && Boolean(socketEpochValue)
+        && replayEpochRef.current === socketEpochValue;
+
+      if (canTryWarmReplay) {
+        try {
+          const [warmSnapshot, since] = await Promise.all([
+            socket.request('session.resume', {
+              session_id: sid,
+              omit_messages: true,
+              ...(profileRef.current ? { profile: profileRef.current } : {}),
+            }, 10_000) as Promise<any>,
+            socket.request('session.events.since', {
+              session_id: sid,
+              last_seen: lastSeqRef.current,
+            }, 10_000) as Promise<any>,
+          ]);
+          if (disposedRef.current) return null;
+          if (
+            since
+            && since.truncated !== true
+            && since.snapshot_required !== true
+            && since.epoch === replayEpochRef.current
+            && Array.isArray(since.events)
+          ) {
+            adoptGeneration(warmSnapshot?.execution_generation, true);
+            adoptRevision(Number(warmSnapshot?.revision ?? 0), true);
+            if (warmSnapshot?.info?.title || warmSnapshot?.title) {
+              setTitle(String(warmSnapshot?.info?.title || warmSnapshot?.title || ''));
+            }
+            if (warmSnapshot?.info?.cwd || warmSnapshot?.cwd) {
+              setCwd(String(warmSnapshot?.info?.cwd || warmSnapshot?.cwd || ''));
+            }
+            if (warmSnapshot?.info?.model || warmSnapshot?.model) {
+              setModel(warmSnapshot?.info?.model || warmSnapshot?.model || undefined);
+            }
+            if (warmSnapshot?.info?.provider) setProvider(warmSnapshot.info.provider);
+            if ('reasoning_effort' in (warmSnapshot?.info ?? warmSnapshot ?? {})) {
+              setReasoning(parseReasoning(warmSnapshot?.info?.reasoning_effort ?? warmSnapshot?.reasoning_effort));
+            }
+            for (const ev of since.events) {
+              if (!ev || typeof ev !== 'object') continue;
+              if (typeof ev.seq === 'number' && ev.seq <= lastSeqRef.current) continue;
+              handleFrame({ method: 'event', params: ev }, sid);
+            }
+            if (typeof since.latest_seq === 'number' && since.latest_seq > lastSeqRef.current) {
+              lastSeqRef.current = since.latest_seq;
+            }
+            const hydrated = promptsFromResumeSnapshot(
+              {
+                ...warmSnapshot,
+                open_requests: Array.isArray(since.open_requests) ? since.open_requests : warmSnapshot?.open_requests,
+              },
+              sid,
+              generationRef.current,
+              langRef.current,
+            );
+            setPending(hydrated);
+            const warmRunning = Boolean(warmSnapshot?.running);
+            if (warmRunning) {
+              startTurnProgress(en ? 'Hermes is working…' : 'Hermes sedang bekerja…');
+            } else {
+              clearTurnProgress();
+            }
+            setStatus(warmRunning ? (en ? 'Hermes is running…' : 'Hermes sedang berjalan…') : '');
+            return socket;
+          }
+        } catch {
+          // Fall back cleanly to full snapshot resume below.
+        }
+      }
 
       const snapshot = await socket.request('session.resume', {
         session_id: sid,
@@ -670,6 +780,13 @@ export default function ChatScreen() {
         ...(profileRef.current ? { profile: profileRef.current } : {}),
       }) as any;
       if (disposedRef.current) return null;
+
+      replayEpochRef.current = socket.getReplayEpoch() ?? (typeof snapshot?.replay_epoch === 'string' ? snapshot.replay_epoch : null);
+      if (typeof snapshot?.latest_seq === 'number' && Number.isFinite(snapshot.latest_seq)) {
+        lastSeqRef.current = snapshot.latest_seq;
+      } else {
+        lastSeqRef.current = 0;
+      }
 
       adoptGeneration(snapshot?.execution_generation, true);
       adoptRevision(Number(snapshot?.revision ?? 0), true);

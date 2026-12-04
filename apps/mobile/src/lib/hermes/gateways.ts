@@ -1,36 +1,51 @@
-import * as Network from 'expo-network';
-import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import {
   connectLocal,
   connectSmartRemote,
   DEFAULT_BRIDGE_PORT,
   discoverHostById,
+  directGatewayUrls,
   probeHost,
   uniqueUrls,
   type ProbeResult,
+  type SmartConnection,
 } from './connect';
-import { RpcSocket } from './rpc';
-import type { GatewayConfig } from './types';
+import { closeRelayClient, setSecureRandomBytesProvider } from './relayClient';
+import type { GatewayConfig, NetworkVia } from './types';
 
-export { normalizeBaseUrl, parseAttachJson, parsePairingLink, PROTOCOL } from './connect';
+setSecureRandomBytesProvider(async (size) => {
+  const { getRandomBytesAsync } = await import('expo-crypto');
+  return getRandomBytesAsync(size);
+});
+
+export { mergeGatewayEndpoints, normalizeBaseUrl, parseAttachJson, parsePairingLink, PROTOCOL } from './connect';
 
 const INDEX_KEY = 'hermes-remote.gateways.v1';
 const tokenKey = (id: string) => `hermes-remote.token.${id}`;
+const activeRoutes = new Map<string, { activeUrl?: string; via: NetworkVia }>();
+
+export function getActiveGatewayRoute(id: string) {
+  return activeRoutes.get(id);
+}
+
+export function setActiveGatewayRoute(id: string, route?: { activeUrl?: string; via: NetworkVia }): void {
+  if (route) activeRoutes.set(id, route);
+  else activeRoutes.delete(id);
+}
 
 /** expo-secure-store has no web implementation; the preview build uses localStorage. */
 const store = {
   async get(key: string): Promise<string | null> {
     if (Platform.OS === 'web') return globalThis.localStorage?.getItem(key) ?? null;
-    return SecureStore.getItemAsync(key);
+    return (await import('expo-secure-store')).getItemAsync(key);
   },
   async set(key: string, value: string): Promise<void> {
     if (Platform.OS === 'web') { globalThis.localStorage?.setItem(key, value); return; }
-    return SecureStore.setItemAsync(key, value);
+    return (await import('expo-secure-store')).setItemAsync(key, value);
   },
   async remove(key: string): Promise<void> {
     if (Platform.OS === 'web') { globalThis.localStorage?.removeItem(key); return; }
-    return SecureStore.deleteItemAsync(key);
+    return (await import('expo-secure-store')).deleteItemAsync(key);
   },
 };
 
@@ -50,6 +65,7 @@ export async function saveGateways(list: GatewayConfig[]): Promise<void> {
 }
 
 export async function setToken(id: string, token: string | null): Promise<void> {
+  closeRelayClient(id);
   if (token) await store.set(tokenKey(id), token);
   else await store.remove(tokenKey(id));
 }
@@ -58,7 +74,11 @@ export async function getToken(id: string): Promise<string | null> {
   return store.get(tokenKey(id));
 }
 
-function bridgePortOf(urls: (string | undefined)[]): number {
+async function localIpAddress(): Promise<string | null> {
+  try { return await (await import('expo-network')).getIpAddressAsync(); } catch { return null; }
+}
+
+function bridgePortOf(urls: string[]): number {
   for (const raw of urls) {
     if (!raw) continue;
     try {
@@ -80,8 +100,8 @@ export async function probeGateway(config: GatewayConfig): Promise<ProbeResult> 
   if (direct.state !== 'offline' || config.kind !== 'remote' || !config.hostId) {
     return direct;
   }
-  const localIp = await Network.getIpAddressAsync().catch(() => null);
-  const port = bridgePortOf([config.baseUrl, ...(config.urls || [])]);
+  const localIp = await localIpAddress();
+  const port = bridgePortOf(directGatewayUrls(config));
   const found = await discoverHostById(config.hostId, localIp, port);
   if (!found) return direct;
   const refreshed = await probeHost(
@@ -97,26 +117,27 @@ export async function probeGateway(config: GatewayConfig): Promise<ProbeResult> 
 
 export async function connectGateway(
   config: GatewayConfig,
-): Promise<{ socket: RpcSocket; activeUrl?: string; syncedUrls?: string[] }> {
+  signal?: AbortSignal,
+): Promise<Omit<SmartConnection, 'activeUrl'> & { activeUrl?: string }> {
   if (config.kind === 'local') {
     if (!config.ticket) {
       throw new Error('Ticket attach sudah terpakai/kedaluwarsa. Jalankan lagi `hermes gateway attach --json` dan tambahkan ulang gateway ini.');
     }
-    return { socket: await connectLocal(config.baseUrl, config.ticket) };
+    return { socket: await connectLocal(config.baseUrl, config.ticket, undefined, signal), via: 'local' };
   }
   const token = await getToken(config.id);
   if (config.authMode !== 'none' && !token) {
     throw new Error('Token belum diisi untuk gateway ini. Hapus lalu tambahkan lagi dengan token.');
   }
   try {
-    return await connectSmartRemote(config, token);
+    return await connectSmartRemote(config, token, undefined, signal);
   } catch (primaryErr) {
-    if (!config.hostId) throw primaryErr;
-    const localIp = await Network.getIpAddressAsync().catch(() => null);
-    const port = bridgePortOf([config.baseUrl, ...(config.urls || [])]);
-    const found = await discoverHostById(config.hostId, localIp, port);
+    if (!config.hostId || signal?.aborted) throw primaryErr;
+    const localIp = await localIpAddress();
+    const port = bridgePortOf(directGatewayUrls(config));
+    const found = await discoverHostById(config.hostId, localIp, port, undefined, signal);
     if (!found) throw primaryErr;
     const urls = uniqueUrls([found.origin, config.baseUrl, ...(config.urls || [])]);
-    return connectSmartRemote({ ...config, baseUrl: found.origin, urls }, token);
+    return connectSmartRemote({ ...config, baseUrl: found.origin, urls }, token, undefined, signal);
   }
 }

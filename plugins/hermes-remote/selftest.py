@@ -1,9 +1,13 @@
 '''Self-test: no bridge required, only pure pairing helpers + JSON contracts.'''
+import argparse
 import importlib.util
 import json
 import os
 import re
 import sys
+import tempfile
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -27,9 +31,9 @@ check('15-char direct code', len(code15.replace('-', '')) == 15)
 code18 = tools._direct_code('192.168.1.5', 9999, secret)
 check('18-char direct code', len(code18.replace('-', '')) == 18)
 for name in ('remote_pair_status', 'remote_pair_info'):
-    result = json.loads(tools.HANDLERS[name]({}))
+    result = json.loads(tools.HANDLERS[name]({'autoStart': False}))
     check(name + ' returns JSON', isinstance(result, dict) and 'success' in result)
-for name in ('remote_pair_start', 'remote_pair_stop', 'remote_pair_autostart', 'remote_pair_unpair'):
+for name in ('remote_pair_start', 'remote_pair_stop', 'remote_pair_autostart', 'remote_pair_relay', 'remote_pair_unpair'):
     check(name + ' handler present', callable(tools.HANDLERS[name]))
 
 bundled_bridge = os.path.join(HERE, 'bridge', 'lan-bridge.mjs')
@@ -39,6 +43,7 @@ check('bridge resolver finds script', os.path.isfile(script_path) and os.path.is
 status_raw = tools.remote_pair_status({})
 status_payload = json.loads(status_raw)
 check('status includes autostartInstalled bool', isinstance(status_payload.get('autostartInstalled'), bool))
+check('status includes relay fields', isinstance(status_payload.get('relayUrl'), str) and isinstance(status_payload.get('relayConnected'), bool))
 
 indonesian_re = re.compile(r'\b(aktif|mati|belum|gagal)\b', re.IGNORECASE)
 schema_texts = ' '.join(
@@ -62,6 +67,32 @@ check(
     and 'Auto-start' in formatted_status
     and not indonesian_re.search(formatted_status),
 )
+
+parser = argparse.ArgumentParser()
+plugin_mod._setup_argparse(parser)
+check('relay CLI parses URL', parser.parse_args(['relay', 'wss://Relay.Example.com']).value == 'wss://Relay.Example.com')
+check('relay CLI defaults to status', parser.parse_args(['relay']).value == 'status')
+with patch.object(plugin_mod.tools, 'remote_pair_relay', return_value=tools._ok(relayUrl='', relayConnected=False)) as relay_handler:
+    slash_result = plugin_mod._slash_handler('relay wss://Relay.Example.com')
+    check('slash relay forwards URL', relay_handler.call_args.args == ({'value': 'wss://Relay.Example.com'},))
+    check('slash relay status is English', 'Relay' in slash_result and 'off' in slash_result and not indonesian_re.search(slash_result))
+
+with tempfile.TemporaryDirectory(prefix='hermes-relay-selftest-') as home, \
+     patch.dict(os.environ, {'HERMES_HOME': home, 'HERMES_RELAY_URL': 'https://default.example.com'}), \
+     patch.object(tools, '_http_json', return_value=None):
+    configured = json.loads(tools.remote_pair_relay({'value': 'WSS://Relay.Example.com/'}))
+    check('relay URL normalizes and saves', configured.get('success') and configured.get('relayUrl') == 'wss://relay.example.com')
+    status = json.loads(tools.remote_pair_relay({}))
+    check('relay status reads saved URL', status.get('relayUrl') == 'wss://relay.example.com' and status.get('relayConnected') is False)
+    check('relay status hides host secret', 'relayHostSecret' not in status)
+    pair_url = tools.local_pair_link({'relayUrl': configured.get('relayUrl')})
+    query = parse_qs(urlsplit(pair_url).query)
+    check('local pair fallback includes relay URL', query.get('relay') == ['wss://relay.example.com'])
+    check('local pair fallback hides host secret', 'relayHostSecret' not in query)
+    rejected = json.loads(tools.remote_pair_relay({'value': 'ftp://relay.example.com'}))
+    check('relay rejects unsupported URL', rejected.get('success') is False)
+    disabled = json.loads(tools.remote_pair_relay({'value': 'off'}))
+    check('relay off clears saved URL and suppresses environment URL', disabled.get('success') and json.loads(tools.remote_pair_relay({})).get('relayUrl') == '')
 
 print('SELFTEST_OK' if not failures else 'SELFTEST_FAIL ' + ', '.join(failures))
 sys.exit(1 if failures else 0)

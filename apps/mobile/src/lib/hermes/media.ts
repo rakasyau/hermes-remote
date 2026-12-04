@@ -1,10 +1,15 @@
-import { normalizeBaseUrl } from './connect';
-import type { AuthMode } from './types';
+import { normalizeBaseUrl } from './connect.ts';
+import { getActiveRelayClient, getOrOpenRelayClient, type RelayClientConnection } from './relayClient.ts';
+import type { AuthMode, NetworkVia } from './types.ts';
 
 export type MediaConnectionInfo = {
   baseUrl?: string;
   authMode?: AuthMode;
   token?: string | null;
+  gatewayId?: string;
+  hostId?: string;
+  relayUrl?: string;
+  via?: NetworkVia;
 };
 
 export type ResolvedImageSource = {
@@ -12,6 +17,7 @@ export type ResolvedImageSource = {
   headers?: Record<string, string>;
   label: string;
   isRemoteUrl: boolean;
+  relayPath?: string;
 };
 
 export type MediaSegment =
@@ -375,6 +381,46 @@ function safeOriginOf(url: string): string | null {
   }
 }
 
+function hostImagePath(src: string, conn?: MediaConnectionInfo | null): string | null {
+  if (DATA_IMAGE_FULL_RE.test(src)) return null;
+  if (/^https?:\/\//i.test(src)) {
+    if (!conn?.baseUrl || safeOriginOf(src) !== safeOriginOf(conn.baseUrl)) return null;
+    const url = new URL(src);
+    const bridgePath = new URL(normalizeBaseUrl(conn.baseUrl)).pathname.replace(/\/$/, '');
+    if (url.pathname !== `${bridgePath}/api/host/file`) return null;
+    const path = url.searchParams.get('path');
+    return path ? `/api/host/file?path=${encodeURIComponent(path)}` : null;
+  }
+  return isImageFilePath(src) ? `/api/host/file?path=${encodeURIComponent(src)}` : null;
+}
+
+/** Fetch a bridge image as an RN Image-compatible data URI, using the paired relay tunnel. */
+export async function fetchRelayImageDataUri(
+  rawSrc: string,
+  conn?: MediaConnectionInfo | null,
+  relayClient?: RelayClientConnection,
+): Promise<string | null> {
+  const path = hostImagePath(stripMatchingQuotes(rawSrc), conn);
+  if (!path) return null;
+  let relay = relayClient;
+  if (!relay && conn?.gatewayId) {
+    const { gatewayId, relayUrl, hostId, token } = conn;
+    const active = getActiveRelayClient(gatewayId);
+    if (relayUrl && hostId && token) {
+      const options = { relayUrl, hostId, token, timeoutMs: 3500 };
+      relay = active?.matches(options) ? active : await getOrOpenRelayClient(gatewayId, options);
+    } else {
+      relay = active;
+    }
+  }
+  if (!relay) return null;
+  const res = await relay.httpRequest({ method: 'GET', path, headers: authHeadersFor(conn) });
+  const contentType = Object.entries(res.headers).find(([name]) => name.toLowerCase() === 'content-type')?.[1];
+  const mime = contentType?.split(';', 1)[0].trim().toLowerCase();
+  if (res.status < 200 || res.status >= 300 || !mime || !/^image\/(png|jpe?g|gif|webp|bmp|x-ms-bmp)$/.test(mime)) return null;
+  return `data:${mime};base64,${res.bodyBase64}`;
+}
+
 /** Convert an image ref (data URI, remote URL, or host filesystem path) into an authenticated RN Image source. */
 export function resolveImageSource(
   rawSrc: string,
@@ -389,13 +435,19 @@ export function resolveImageSource(
     return { uri: clean, label, isRemoteUrl: false };
   }
 
+  const relayPath = conn?.via === 'relay' ? hostImagePath(clean, conn) : null;
+  if (relayPath) {
+    return { uri: `hermes-file://${encodeURIComponent(clean)}`, label, isRemoteUrl: false, relayPath };
+  }
+
   if (/^https?:\/\//i.test(clean)) {
     const headers = authHeadersFor(conn);
     const bridgeOrigin = conn?.baseUrl ? safeOriginOf(conn.baseUrl) : null;
     const srcOrigin = safeOriginOf(clean);
     return {
       uri: clean,
-      ...(headers && bridgeOrigin && srcOrigin === bridgeOrigin ? { headers } : {}),
+      ...(headers && bridgeOrigin && srcOrigin === bridgeOrigin
+        && (!conn?.relayUrl || srcOrigin !== safeOriginOf(conn.relayUrl)) ? { headers } : {}),
       label,
       isRemoteUrl: true,
     };

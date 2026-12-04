@@ -36,10 +36,13 @@ def status():
 
 @router.get('/pair')
 def pair():
-    data = json.loads(tools.remote_pair_info({}))
-    svg = tools.qr_svg()
-    if svg:
-        data['qrDataUrl'] = 'data:image/svg+xml;base64,' + base64.b64encode(svg.encode('utf-8')).decode('ascii')
+    data = json.loads(tools.remote_pair_info({'autoStart': False}))
+    if data.get('success'):
+        svg = tools.qr_svg()
+        if svg:
+            data['qrDataUrl'] = 'data:image/svg+xml;base64,' + base64.b64encode(svg.encode('utf-8')).decode('ascii')
+        else:
+            data['pairLink'] = tools.local_pair_link(data)
     return data
 
 
@@ -62,6 +65,11 @@ def autostart(payload: dict = Body(default={})):
 @router.post('/unpair')
 def unpair():
     return json.loads(tools.remote_pair_unpair({}))
+
+
+@router.post('/relay')
+def relay(payload: dict = Body(default={})):
+    return json.loads(tools.remote_pair_relay(payload))
 
 
 @router.get('/qr.svg')

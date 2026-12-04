@@ -19,6 +19,7 @@ import {
   dedupeImages,
   extractEmbeddedDataImages,
   extractUserImageDirectives,
+  fetchRelayImageDataUri,
   resolveImageSource,
   type MediaConnectionInfo,
 } from '../lib/hermes/media';
@@ -329,6 +330,8 @@ function clampAspectRatio(width?: number, height?: number): number {
 function TranscriptImageFrame({
   rawSrc,
   resolvedUri,
+  relayPath,
+  mediaConn,
   headers,
   label,
   isRemoteUrl,
@@ -338,6 +341,8 @@ function TranscriptImageFrame({
 }: {
   rawSrc: string;
   resolvedUri: string;
+  relayPath?: string;
+  mediaConn?: MediaConnectionInfo | null;
   headers?: Record<string, string>;
   label: string;
   isRemoteUrl: boolean;
@@ -347,8 +352,9 @@ function TranscriptImageFrame({
 }) {
   const { tx } = useI18n();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
-  const needsWebFetch = Platform.OS === 'web' && Boolean(headers) && /^https?:/i.test(resolvedUri);
+  const needsWebFetch = !relayPath && Platform.OS === 'web' && Boolean(headers) && /^https?:/i.test(resolvedUri);
   const [webObjectUrl, setWebObjectUrl] = useState<string | null>(null);
+  const [relayDataUri, setRelayDataUri] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(4 / 3);
@@ -359,6 +365,38 @@ function TranscriptImageFrame({
     stageWidth > 0
       ? Math.max(140, Math.min(240, Math.round(stageWidth / aspectRatio)))
       : 200;
+
+  useEffect(() => {
+    if (!relayPath || awaitingAuth) return;
+    let alive = true;
+    const resetTimer = setTimeout(() => {
+      if (alive) {
+        setRelayDataUri(null);
+        setLoading(true);
+        setFailed(false);
+      }
+    }, 0);
+    fetchRelayImageDataUri(rawSrc, mediaConn)
+      .then((dataUri) => {
+        if (!alive) return;
+        if (!dataUri) {
+          setLoading(false);
+          setFailed(true);
+          return;
+        }
+        setRelayDataUri(dataUri);
+      })
+      .catch(() => {
+        if (alive) {
+          setLoading(false);
+          setFailed(true);
+        }
+      });
+    return () => {
+      alive = false;
+      clearTimeout(resetTimer);
+    };
+  }, [relayPath, awaitingAuth, rawSrc, mediaConn]);
 
   useEffect(() => {
     if (!needsWebFetch || awaitingAuth) return;
@@ -390,12 +428,12 @@ function TranscriptImageFrame({
     };
   }, [needsWebFetch, awaitingAuth, resolvedUri, headers]);
 
-  const effectiveUri = needsWebFetch ? webObjectUrl : resolvedUri;
+  const effectiveUri = relayPath ? relayDataUri : needsWebFetch ? webObjectUrl : resolvedUri;
   const imgSource = useMemo(() => {
     if (awaitingAuth || !effectiveUri) return null;
-    return !needsWebFetch && headers ? { uri: effectiveUri, headers } : { uri: effectiveUri };
-  }, [awaitingAuth, effectiveUri, needsWebFetch, headers]);
-  const displaySource = !needsWebFetch && lockedSource ? lockedSource : imgSource;
+    return !relayPath && !needsWebFetch && headers ? { uri: effectiveUri, headers } : { uri: effectiveUri };
+  }, [awaitingAuth, effectiveUri, relayPath, needsWebFetch, headers]);
+  const displaySource = !relayPath && !needsWebFetch && lockedSource ? lockedSource : imgSource;
 
   if (!displaySource || failed) {
     return (
@@ -555,6 +593,8 @@ export function TranscriptImageCard({
         key={`${src}#${retryCount}`}
         rawSrc={src}
         resolvedUri={resolved.uri}
+        relayPath={resolved.relayPath}
+        mediaConn={mediaConn}
         headers={resolved.headers}
         label={resolved.label}
         isRemoteUrl={resolved.isRemoteUrl}

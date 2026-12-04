@@ -178,7 +178,7 @@ test('canonical approval includes profile and retries a stale generation only on
   ]);
 });
 
-test('verifyAlive probes runtime.describe and closes an unresponsive socket', async (t) => {
+test('verifyAlive probes gateway.ping and closes an unresponsive socket', async (t) => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   t.after(() => {
     for (const peer of server.clients) peer.terminate();
@@ -194,7 +194,10 @@ test('verifyAlive probes runtime.describe and closes an unresponsive socket', as
     peer.on('message', (data) => {
       const frame = JSON.parse(String(data));
       seen.push(frame.method);
-      if (reply) peer.send(JSON.stringify({ id: frame.id, result: {} }));
+      if (reply) {
+        peer.send(JSON.stringify({ method: 'event', params: { type: 'gateway.ready', payload: { heartbeat: true } } }));
+        peer.send(JSON.stringify({ id: frame.id, result: {} }));
+      }
     });
   });
   const rpc = await RpcSocket.connect(`ws://127.0.0.1:${address.port}`, []);
@@ -206,5 +209,5 @@ test('verifyAlive probes runtime.describe and closes an unresponsive socket', as
   assert.equal(await rpc.verifyAlive(), false);
   assert.equal(rpc.isOpen, false);
   assert.equal(closed, 1);
-  assert.deepEqual(seen, ['runtime.describe', 'runtime.describe']);
+  assert.deepEqual(seen, ['gateway.ping', 'gateway.ping']);
 });

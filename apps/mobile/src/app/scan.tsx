@@ -6,10 +6,10 @@ import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-nativ
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Card } from '../components/ui';
 import {
-  connectSmartRemote,
   discoverAndRedeemLanCode,
   parsePairingLink,
   redeemPairCode,
+  testPairingConnection,
 } from '../lib/hermes/connect';
 import { useGateways } from '../lib/hermes/context';
 import { decodePairInput } from '../lib/hermes/pairing';
@@ -51,11 +51,11 @@ export default function ScanScreen() {
         baseUrl: parsedLink.url,
         urls: parsedLink.urls,
         hostId: parsedLink.hostId,
+        relayUrl: parsedLink.relayUrl,
         authMode,
       };
       setStatusText(tx(`Menguji koneksi ke ${parsedLink.name || parsedLink.url}…`, `Testing connection to ${parsedLink.name || parsedLink.url}…`));
-      const { socket, activeUrl, syncedUrls } = await connectSmartRemote(probeConfig, parsedLink.token || null);
-      socket.close();
+      const { activeUrl, syncedUrls } = await testPairingConnection(probeConfig, parsedLink.token || null);
 
       const mergedUrls = syncedUrls?.length ? syncedUrls : parsedLink.urls;
       const id = await addGateway(
@@ -66,6 +66,7 @@ export default function ScanScreen() {
           baseUrl: activeUrl,
           urls: mergedUrls,
           hostId: parsedLink.hostId,
+          relayUrl: parsedLink.relayUrl,
           authMode,
         },
         parsedLink.token,
@@ -90,6 +91,7 @@ export default function ScanScreen() {
         baseUrl: redeemed.urls[0],
         urls: redeemed.urls,
         hostId: redeemed.hostId,
+        relayUrl: redeemed.relayUrl,
         authMode: redeemed.authMode,
       },
       redeemed.token,

@@ -28,7 +28,7 @@ const url = `http://127.0.0.1:${bridge.port}`;
 try {
   // 1) /health reports bridge identity & live Hermes status (waiting for cold startup check to settle)
   let health: any = null;
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 30; i++) {
     const healthRes = await fetch(`${url}/health`);
     assert.equal(healthRes.status, 200);
     health = await healthRes.json();
@@ -136,7 +136,8 @@ try {
   assert.equal(probe.state, 'online');
   assert.equal(probe.activeUrl, url);
   assert.equal(probe.via, 'local');
-  assert.ok(Array.isArray(probe.syncedUrls) && probe.syncedUrls.includes(url));
+  const syncedUrls = probe.syncedUrls ?? await probe.endpointSync;
+  assert.ok(Array.isArray(syncedUrls) && syncedUrls.includes(url));
   console.log('multi-network probeHost failover + endpoint sync OK');
 
   const { socket: rpc1, activeUrl } = await connectSmartRemote(failoverConfig, TOKEN);

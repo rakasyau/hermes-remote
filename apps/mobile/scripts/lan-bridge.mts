@@ -9,6 +9,7 @@ import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
+import { deriveRelayKeys, E2EESession } from '../src/lib/hermes/e2ee.ts';
 import {
   buildPairingLink,
   DEFAULT_BRIDGE_PORT,
@@ -38,16 +39,13 @@ export type BridgeState = {
   token: string;
   pairSecret: string;
   publicUrl?: string;
+  relayUrl?: string;
+  relayHostSecret?: string;
+  relayDisabled?: true;
 };
 
-function execFileAsync(bin: string, args: string[], timeout: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile(bin, args, { encoding: 'utf8', timeout, windowsHide: true }, (err) => {
-      if (err) reject(err);
-      else resolve();
-    });
-  });
-}
+const GATEWAY_READY_TIMEOUT_MS = 25_000;
+const KEEPALIVE_MS = 20_000;
 
 function probeWsPortOpen(wsUrl: string, timeoutMs = 250): Promise<boolean> {
   let host = '127.0.0.1';
@@ -85,6 +83,7 @@ class TicketMinter {
   private child: ChildProcessWithoutNullStreams | null = null;
   private spawnPromise: Promise<string> | null = null;
   private recoverPromise: Promise<string> | null = null;
+  private commands = new AbortController();
   private activeProbePromise: Promise<boolean> | null = null;
   private ticketsMode: 'unknown' | 'supported' | 'unsupported' = 'unknown';
   private wsUrl = '';
@@ -109,14 +108,19 @@ class TicketMinter {
   private execJsonCommand(
     args: string[],
     timeoutMs: number,
+    signal = this.commands.signal,
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     const inv = this.commandInvocation(args);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       execFile(
         inv.command,
         inv.args,
-        { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
+        { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, signal },
         (err, stdout = '', stderr = '') => {
+          if (signal.aborted) {
+            reject(signal.reason);
+            return;
+          }
           let code = 0;
           if (err) {
             const rawCode = (err as NodeJS.ErrnoException & { code?: number | string }).code;
@@ -129,12 +133,10 @@ class TicketMinter {
   }
 
   private teardown(reason: string) {
-    if (this.child) {
-      try { this.child.kill(); } catch {}
-      this.child = null;
-    }
+    const child = this.child;
+    this.child = null;
+    try { child?.kill(); } catch {}
     this.spawnPromise = null;
-    this.recoverPromise = null;
     this.wsUrl = '';
     for (const [id, waiter] of this.waiters) {
       clearTimeout(waiter.timer);
@@ -144,6 +146,7 @@ class TicketMinter {
   }
 
   private spawnTicketsServe(): Promise<string> {
+    if (this.closed) return Promise.reject(new Error('bridge is closed'));
     if (this.child && this.wsUrl) return Promise.resolve(this.wsUrl);
     if (this.ticketsMode === 'unsupported') {
       return Promise.reject(new Error('gateway tickets subcommand unsupported'));
@@ -164,12 +167,13 @@ class TicketMinter {
       const helloTimer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          this.teardown('hermes gateway tickets --serve timed out');
+          if (this.child === child) this.teardown('hermes gateway tickets --serve timed out');
           reject(new Error('hermes gateway tickets --serve did not respond'));
         }
-      }, 4000);
+      }, 15_000);
 
       rl.on('line', (line) => {
+        if (this.child !== child) return;
         const trimmed = line.trim();
         if (!trimmed) return;
         let msg: any;
@@ -217,7 +221,7 @@ class TicketMinter {
       child.stderr.on('data', (chunk) => {
         stderrBuf = (stderrBuf + String(chunk)).slice(-500);
         if (
-          !settled
+          this.child === child && !settled
           && /not a .*command|invalid choice|unrecognized arguments|unknown command|no such command|invalid_invocation/i.test(stderrBuf)
         ) {
           this.ticketsMode = 'unsupported';
@@ -230,29 +234,27 @@ class TicketMinter {
 
       child.on('error', (err) => {
         clearTimeout(helloTimer);
+        if (this.child === child) this.teardown(err.message);
         if (!settled) {
           settled = true;
-          this.teardown(err.message);
           reject(err);
-        } else {
-          this.teardown(err.message);
         }
       });
 
       child.on('exit', (code) => {
         clearTimeout(helloTimer);
         rl.close();
-        if (!settled && code === 2 && this.ticketsMode === 'unknown') {
+        if (this.child === child && !settled && code === 2 && this.ticketsMode === 'unknown') {
           this.ticketsMode = 'unsupported';
         }
-        this.lastCheck = { at: Date.now(), active: false };
         const reason = `hermes gateway tickets exited (${code ?? 'signal'})${stderrBuf ? `: ${stderrBuf.trim()}` : ''}`;
+        if (this.child === child) {
+          this.lastCheck = { at: Date.now(), active: false };
+          this.teardown(reason);
+        }
         if (!settled) {
           settled = true;
-          this.teardown(reason);
           reject(new Error(reason));
-        } else if (this.child === child) {
-          this.teardown(reason);
         }
       });
     });
@@ -289,9 +291,11 @@ class TicketMinter {
     if (this.lastCheck.at > 0 && Date.now() - this.lastCheck.at < 8000) return this.lastCheck.active;
     if (this.activeProbePromise) return this.activeProbePromise;
 
-    this.activeProbePromise = (async () => {
+    const signal = this.commands.signal;
+    const probe = (async () => {
       if (this.lastKnownWsUrl) {
         const reachable = await probeWsPortOpen(this.lastKnownWsUrl, 250);
+        signal.throwIfAborted();
         if (reachable) {
           this.lastCheck = { at: Date.now(), active: true };
           return true;
@@ -303,9 +307,11 @@ class TicketMinter {
       if ((this.ticketsMode as string) !== 'unsupported') {
         try {
           await this.spawnTicketsServe();
+          signal.throwIfAborted();
           this.lastCheck = { at: Date.now(), active: true };
           return true;
         } catch {
+          signal.throwIfAborted();
           if ((this.ticketsMode as string) !== 'unsupported') {
             this.lastCheck = { at: Date.now(), active: false };
             return false;
@@ -315,11 +321,12 @@ class TicketMinter {
 
       return await this.probeViaAttach(8000);
     })();
+    this.activeProbePromise = probe;
 
     try {
-      return await this.activeProbePromise;
+      return await probe;
     } finally {
-      this.activeProbePromise = null;
+      if (this.activeProbePromise === probe) this.activeProbePromise = null;
     }
   }
 
@@ -360,7 +367,11 @@ class TicketMinter {
       return { wsUrl: hit.wsUrl, ticket: hit.ticket };
     }
 
-    const first = await this.execJsonCommand(['gateway', 'attach', '--json'], 15000);
+    const deadline = Date.now() + 20_000;
+    const signal = this.commands.signal;
+    const attach = (args: string[], timeout: number) =>
+      this.execJsonCommand(['gateway', 'attach', ...args, '--json'], Math.max(1, Math.min(timeout, deadline - Date.now())), signal);
+    const first = await attach([], 8_000);
     if (first.code === 0 && first.stdout.trim()) {
       try {
         const parsed = parseAttachJson(first.stdout);
@@ -372,9 +383,9 @@ class TicketMinter {
       }
     }
 
-    let recovered = await this.execJsonCommand(['gateway', 'attach', '--recover', '--json'], 65000);
+    let recovered = await attach(['--recover'], 14_000);
     if (recovered.code === 2 || /invalid_invocation|unrecognized/i.test(`${recovered.stderr}\n${recovered.stdout}`)) {
-      recovered = await this.execJsonCommand(['gateway', 'attach', '--start', '--json'], 65000);
+      recovered = await attach(['--start'], 14_000);
     }
     if (recovered.code === 0 && recovered.stdout.trim()) {
       try {
@@ -387,7 +398,7 @@ class TicketMinter {
       }
     }
 
-    const finalTry = await this.execJsonCommand(['gateway', 'attach', '--json'], 15000);
+    const finalTry = await attach([], 8_000);
     if (finalTry.code === 0 && finalTry.stdout.trim()) {
       const parsed = parseAttachJson(finalTry.stdout);
       this.lastKnownWsUrl = parsed.baseUrl;
@@ -402,27 +413,34 @@ class TicketMinter {
   async ensureReady(): Promise<string> {
     if (this.closed) throw new Error('bridge is closed');
     if (this.child && this.wsUrl) return this.wsUrl;
-    if (this.ticketsMode === 'unsupported') return '';
     if (this.recoverPromise) return this.recoverPromise;
 
-    this.recoverPromise = (async () => {
+    const signal = this.commands.signal;
+    const recovery = (async () => {
+      const readyViaAttach = async () => {
+        const minted = await this.mintViaAttach();
+        signal.throwIfAborted();
+        this.prefetchedAttach = { ...minted, expiresAt: Date.now() + 20_000 };
+        return minted.wsUrl;
+      };
+      if (this.ticketsMode === 'unsupported') return readyViaAttach();
       try {
         return await this.spawnTicketsServe();
-      } catch (err) {
-        if ((this.ticketsMode as string) === 'unsupported') {
-          throw err;
-        }
-        // Gateway may not be running yet — recover once asynchronously without blocking the event loop.
-        const inv = this.commandInvocation(['gateway', 'attach', '--recover', '--json']);
-        await execFileAsync(inv.command, inv.args, 65000);
+      } catch {
+        signal.throwIfAborted();
+        if ((this.ticketsMode as string) === 'unsupported') return readyViaAttach();
+        const recovered = await this.execJsonCommand(['gateway', 'attach', '--recover', '--json'], 16_000, signal);
+        signal.throwIfAborted();
+        if (recovered.code !== 0) throw new Error('Hermes gateway recovery failed');
         return await this.spawnTicketsServe();
       }
     })();
+    this.recoverPromise = recovery;
 
     try {
-      return await this.recoverPromise;
+      return await recovery;
     } finally {
-      this.recoverPromise = null;
+      if (this.recoverPromise === recovery) this.recoverPromise = null;
     }
   }
 
@@ -467,6 +485,11 @@ class TicketMinter {
   }
 
   reset(): void {
+    this.commands.abort(new Error('Ticket minter reset'));
+    this.commands = new AbortController();
+    this.recoverPromise = null;
+    this.activeProbePromise = null;
+    this.lastCheck = { at: 0, active: false };
     this.prefetchedAttach = null;
     this.lastKnownWsUrl = '';
     this.teardown('reset');
@@ -474,8 +497,7 @@ class TicketMinter {
 
   close(): void {
     this.closed = true;
-    this.prefetchedAttach = null;
-    this.teardown('bridge closed');
+    this.reset();
   }
 }
 
@@ -483,8 +505,8 @@ function sha256(value: string): Buffer {
   return crypto.createHash('sha256').update(value, 'utf8').digest();
 }
 
-function tokenMatches(candidate: string | undefined, expected: string): boolean {
-  if (!candidate) return false;
+function tokenMatches(candidate: unknown, expected: string): boolean {
+  if (typeof candidate !== 'string' || !candidate) return false;
   return crypto.timingSafeEqual(sha256(candidate), sha256(expected));
 }
 
@@ -536,11 +558,22 @@ function writeAtomicJson(target: string, data: BridgeState) {
   fs.renameSync(tmp, target);
 }
 
+function normalizeRelayUrl(raw: string): string {
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { throw new Error('Invalid relay URL'); }
+  if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Relay URL must use HTTP, HTTPS, WS, or WSS without credentials');
+  }
+  return url.origin;
+}
+
 export function loadOrCreateBridgeState(options?: {
   explicitToken?: string;
   newToken?: boolean;
   publicUrl?: string;
   clearPublicUrl?: boolean;
+  relayUrl?: string;
+  clearRelayUrl?: boolean;
 }): BridgeState {
   const filePath = stateFilePath();
   const backupPath = backupStateFilePath();
@@ -552,7 +585,8 @@ export function loadOrCreateBridgeState(options?: {
     ?? (legacyPath !== filePath ? readValidStateFile(legacyPath) : null)
     ?? {};
 
-  const hostId = typeof parsed.hostId === 'string' && parsed.hostId.length >= 8
+  const rotatingRelaySecret = options?.newToken && Boolean(parsed.relayHostSecret);
+  const hostId = !rotatingRelaySecret && typeof parsed.hostId === 'string' && parsed.hostId.length >= 8
     ? parsed.hostId
     : crypto.randomBytes(8).toString('hex');
 
@@ -568,11 +602,23 @@ export function loadOrCreateBridgeState(options?: {
   if (options?.clearPublicUrl) publicUrl = undefined;
   if (options?.publicUrl) publicUrl = normalizeBaseUrl(options.publicUrl);
 
+  const relayDisabled = options?.clearRelayUrl || (!options?.relayUrl && parsed.relayDisabled === true);
+  const relaySetting = options?.relayUrl || parsed.relayUrl || process.env.HERMES_RELAY_URL?.trim();
+  const relayUrl = !relayDisabled && relaySetting ? normalizeRelayUrl(relaySetting) : undefined;
+  const previousSecret = typeof parsed.relayHostSecret === 'string' && /^[a-f0-9]{64}$/i.test(parsed.relayHostSecret)
+    ? parsed.relayHostSecret : undefined;
+  const relayHostSecret = (!options?.newToken && previousSecret) || (relayUrl || previousSecret
+    ? crypto.randomBytes(32).toString('hex')
+    : undefined);
+
   const nextState: BridgeState = {
     hostId,
     token: storedToken,
     pairSecret,
     ...(publicUrl ? { publicUrl } : {}),
+    ...(relayUrl ? { relayUrl } : {}),
+    ...(relayHostSecret ? { relayHostSecret } : {}),
+    ...(relayDisabled ? { relayDisabled: true } : {}),
   };
 
   const changed =
@@ -580,7 +626,10 @@ export function loadOrCreateBridgeState(options?: {
     parsed.hostId !== nextState.hostId ||
     parsed.token !== nextState.token ||
     parsed.pairSecret !== nextState.pairSecret ||
-    parsed.publicUrl !== nextState.publicUrl;
+    parsed.publicUrl !== nextState.publicUrl ||
+    parsed.relayUrl !== nextState.relayUrl ||
+    parsed.relayHostSecret !== nextState.relayHostSecret ||
+    parsed.relayDisabled !== nextState.relayDisabled;
 
   if (!options?.explicitToken) {
     if (changed) {
@@ -612,7 +661,8 @@ function resolveTailscaleBin(): string | null {
 }
 
 function queryTailscaleInfo(port: number): { dnsName?: string; httpsUrl?: string } {
-  if (tailscaleCache && tailscaleCache.port === port && Date.now() - tailscaleCache.at < 60_000) {
+  if (tailscaleCache && tailscaleCache.port === port &&
+      Date.now() - tailscaleCache.at < (tailscaleCache.dnsName || tailscaleCache.httpsUrl ? 60_000 : 5_000)) {
     return { dnsName: tailscaleCache.dnsName, httpsUrl: tailscaleCache.httpsUrl };
   }
   const bin = resolveTailscaleBin();
@@ -725,7 +775,20 @@ function isLoopbackAddress(remoteAddress: string | undefined): boolean {
   return remoteAddress === '127.0.0.1' || remoteAddress === '::1' || remoteAddress === '::ffff:127.0.0.1';
 }
 
-function readJsonBody(req: http.IncomingMessage, maxBytes = 4096): Promise<any> {
+const PROXY_HEADERS = ['x-forwarded-for', 'forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip'];
+const MAX_JSON_BYTES = 4096;
+const MAX_UPLOAD_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_RELAY_FRAME_BYTES = 24 * 1024 * 1024;
+// HTTP bodies are base64-encoded inside a base64-encoded encrypted envelope.
+const MAX_RELAY_HTTP_BODY_BYTES = (MAX_RELAY_FRAME_BYTES - 4096) * 9 / 16;
+
+function canShowLocalPairing(req: http.IncomingMessage): boolean {
+  const host = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/i.exec(req.headers.host || '');
+  return isLoopbackAddress(req.socket.remoteAddress) && Boolean(host && Number(host[1] ?? 0) <= 65535) &&
+    !PROXY_HEADERS.some((header) => header in req.headers);
+}
+
+function readBodyBytes(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -733,29 +796,347 @@ function readJsonBody(req: http.IncomingMessage, maxBytes = 4096): Promise<any> 
       total += chunk.length;
       if (total > maxBytes) {
         reject(new Error('body too large'));
-        req.destroy();
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (!raw) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(new Error('invalid json'));
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
 
+function parseJsonBody(bytes: Buffer, maxBytes = MAX_JSON_BYTES): any {
+  if (bytes.length > maxBytes) throw new Error('body too large');
+  const raw = bytes.toString('utf8').trim();
+  return raw ? JSON.parse(raw) : {};
+}
+
+function buildBridgePairingLink(state: BridgeState, urls: string[]): string {
+  const link = buildPairingLink({ urls, token: state.token, name: os.hostname(), hostId: state.hostId, auth: 'bearer' });
+  if (!state.relayUrl) return link;
+  const url = new URL(link);
+  url.searchParams.set('relay', state.relayUrl);
+  return url.toString();
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error(message)), ms); }),
+  ]).finally(() => clearTimeout(timeout));
+}
+
+function keepWebSocketAlive(socket: WebSocket, onMiss?: () => void): () => void {
+  let isAlive = true;
+  const pong = () => { isAlive = true; };
+  socket.on('pong', pong);
+  const timer = setInterval(() => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (!isAlive) {
+      socket.terminate();
+      onMiss?.();
+      return;
+    }
+    isAlive = false;
+    socket.ping();
+  }, KEEPALIVE_MS);
+  const clear = () => {
+    clearInterval(timer);
+    socket.off('pong', pong);
+  };
+  socket.once('close', clear);
+  return clear;
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
+}
+
+type BridgeHttpRequest = {
+  method: string;
+  path: string;
+  headers: http.IncomingHttpHeaders;
+  bodyBytes: Buffer;
+};
+
+type BridgeHttpResponse = {
+  status: number;
+  headers: Record<string, string>;
+  body: Buffer;
+};
+
+type BridgeHttpHandler = (request: BridgeHttpRequest) => Promise<BridgeHttpResponse>;
+
+function jsonResponse(status: number, data: unknown): BridgeHttpResponse {
+  return {
+    status,
+    headers: { 'content-type': 'application/json' },
+    body: Buffer.from(JSON.stringify(data)),
+  };
+}
+
+function relayHttpHeaders(input: unknown): http.IncomingHttpHeaders {
+  const headers: http.IncomingHttpHeaders = Object.create(null);
+  if (input && typeof input === 'object') {
+    for (const [name, value] of Object.entries(input)) {
+      if (typeof value === 'string') headers[name.toLowerCase()] = value;
+    }
+  }
+  return headers;
+}
+
+type RelayConnection = {
+  session: E2EESession;
+  rpc?: { upstream?: WebSocket };
+};
+
+function relayHostEndpoint(state: BridgeState): URL {
+  const endpoint = new URL('/relay/host', state.relayUrl);
+  endpoint.protocol = endpoint.protocol.replace(/^http/, 'ws');
+  endpoint.searchParams.set('hostId', state.hostId);
+  return endpoint;
+}
+
+function relayHello(state: BridgeState) {
+  return JSON.stringify({
+    t: 'host_hello',
+    hostId: state.hostId,
+    hostSecret: state.relayHostSecret,
+    clientAuthHash: deriveRelayKeys(state.token, state.hostId).clientAuthHash,
+  });
+}
+
+export async function revokeRelayHost(state: BridgeState): Promise<boolean> {
+  if (!state.relayUrl || !state.relayHostSecret) return false;
+  const socket = new WebSocket(relayHostEndpoint(state), 'hermes-relay-v1', { handshakeTimeout: 4_000 });
+  try {
+    return await withTimeout(new Promise<boolean>((resolve) => {
+      let revokeSent = false;
+      socket.on('open', () => socket.send(relayHello(state)));
+      socket.on('message', (data) => {
+        let message;
+        try { message = JSON.parse(String(data)); } catch { return; }
+        if (message?.t !== 'host_ready' || revokeSent) return;
+        revokeSent = true;
+        socket.send(JSON.stringify({ t: 'host_revoke' }));
+      });
+      socket.on('error', () => resolve(false));
+      socket.on('close', (code) => resolve(revokeSent && code === 1000));
+    }), 5_000, 'Relay revocation timed out');
+  } catch {
+    return false;
+  } finally {
+    socket.terminate();
+  }
+}
+
+class RelayHostClient {
+  private socket?: WebSocket;
+  private retry?: ReturnType<typeof setTimeout>;
+  private attempt = 0;
+  private ready = false;
+  private stopped = false;
+  private connections = new Map<string, RelayConnection>();
+  private readonly state: BridgeState;
+  private readonly minter: TicketMinter;
+  private readonly handleHttp: BridgeHttpHandler;
+  private readonly endpoint: URL;
+  private readonly hello: string;
+
+  constructor(state: BridgeState, minter: TicketMinter, handleHttp: BridgeHttpHandler) {
+    this.state = state;
+    this.minter = minter;
+    this.handleHttp = handleHttp;
+    this.endpoint = relayHostEndpoint(state);
+    this.hello = relayHello(state);
+    this.connect();
+  }
+
+  get connected(): boolean {
+    return this.ready && this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  private connect() {
+    const socket = new WebSocket(this.endpoint, 'hermes-relay-v1', {
+      handshakeTimeout: 10_000,
+      maxPayload: MAX_RELAY_FRAME_BYTES,
+    });
+    this.socket = socket;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let helloTimer: ReturnType<typeof setTimeout> | undefined;
+    let waitingForPong = false;
+    socket.on('open', () => {
+      socket.send(this.hello);
+      helloTimer = setTimeout(() => socket.terminate(), 10_000);
+      let previousTick = Date.now();
+      heartbeat = setInterval(() => {
+        const now = Date.now();
+        if (waitingForPong || Math.abs(now - previousTick - KEEPALIVE_MS) > 45_000) {
+          socket.terminate();
+          return;
+        }
+        previousTick = now;
+        waitingForPong = true;
+        socket.send('ping');
+      }, KEEPALIVE_MS);
+    });
+    socket.on('message', (data) => {
+      const raw = String(data);
+      if (raw === 'pong') { waitingForPong = false; return; }
+      if (raw === 'ping') { socket.send('pong'); return; }
+      let message;
+      try { message = JSON.parse(raw); } catch { return; }
+      if (!message || typeof message !== 'object') return;
+      if (message.t === 'host_ready') {
+        clearTimeout(helloTimer);
+        this.ready = true;
+        this.attempt = 0;
+      } else if (this.ready) {
+        void this.handleMessage(message).catch(() => {});
+      }
+    });
+    socket.on('error', () => socket.terminate());
+    socket.once('close', () => {
+      clearTimeout(helloTimer);
+      clearInterval(heartbeat);
+      this.socket = undefined;
+      this.ready = false;
+      for (const id of this.connections.keys()) this.removeConnection(id);
+      if (this.stopped) return;
+      const delays = [1000, 2000, 4000, 8000, 15_000, 30_000];
+      const base = delays[Math.min(this.attempt++, delays.length - 1)];
+      this.retry = setTimeout(() => this.connect(), base * (0.8 + Math.random() * 0.4));
+    });
+  }
+
+  private removeConnection(id: string) {
+    const connection = this.connections.get(id);
+    this.connections.delete(id);
+    connection?.rpc?.upstream?.terminate();
+  }
+
+  private send(id: string, connection: RelayConnection, payload: unknown) {
+    if (this.connections.get(id) !== connection || !this.connected) return;
+    const envelope = connection.session.sealJson(payload);
+    this.socket?.send(JSON.stringify({ t: 'e2ee', c: id, ...envelope }));
+  }
+
+  private newConnection(): RelayConnection {
+    const { hostId, token } = this.state;
+    return { session: new E2EESession({ hostId, token, direction: 'h2c', randomBytes: crypto.randomBytes }) };
+  }
+
+  private async handleMessage(message: { t: string; c?: unknown; n?: string; d?: string }) {
+    const id = message.c;
+    if (typeof id !== 'string' || !id) return;
+    if (message.t === 'client_open') {
+      if (!this.connections.has(id)) this.connections.set(id, this.newConnection());
+      return;
+    }
+    if (message.t === 'client_closed') {
+      this.removeConnection(id);
+      return;
+    }
+    if (message.t !== 'e2ee' || typeof message.n !== 'string' || typeof message.d !== 'string') return;
+    // Clients may stay connected to the relay while the host reconnects.
+    const connection = this.connections.get(id) ?? this.newConnection();
+    const input = connection.session.openJson<Record<string, unknown>>({ n: message.n, d: message.d });
+    this.connections.set(id, connection);
+    if (!input || typeof input !== 'object') return;
+    if (input.ch === 'ping') {
+      this.send(id, connection, { ch: 'pong', ts: input.ts });
+    } else if (input.ch === 'rpc') {
+      if (input.op === 'open') await this.openRpc(id, connection, input.token);
+      if (input.op === 'close') {
+        const upstream = connection.rpc?.upstream;
+        if (upstream?.readyState === WebSocket.OPEN) upstream.close();
+        else {
+          connection.rpc = undefined;
+          upstream?.terminate();
+        }
+      }
+      if (input.op === 'frame' && typeof input.data === 'string' &&
+          connection.rpc?.upstream?.readyState === WebSocket.OPEN) {
+        connection.rpc.upstream.send(input.data);
+      }
+    } else if (input.ch === 'http') {
+      if ((typeof input.id !== 'string' && typeof input.id !== 'number') ||
+          typeof input.method !== 'string' || typeof input.path !== 'string') return;
+      const encoded = typeof input.bodyBase64 === 'string' ? input.bodyBase64 : '';
+      const maxEncodedLength = Math.ceil(MAX_UPLOAD_JSON_BYTES / 3) * 4;
+      let response: BridgeHttpResponse;
+      try {
+        response = encoded.length > maxEncodedLength
+          ? jsonResponse(400, { error: 'body too large' })
+          : await this.handleHttp({
+              method: input.method,
+              path: input.path,
+              headers: relayHttpHeaders(input.headers),
+              bodyBytes: Buffer.from(encoded, 'base64'),
+            });
+      } catch {
+        response = jsonResponse(500, { error: 'Bridge request failed' });
+      }
+      if (response.body.length > MAX_RELAY_HTTP_BODY_BYTES) {
+        response = jsonResponse(413, { error: 'Response exceeds the relay frame limit' });
+      }
+      const { status, headers, body } = response;
+      this.send(id, connection, { ch: 'http_res', id: input.id, status, headers, bodyBase64: body.toString('base64') });
+    }
+  }
+
+  private async openRpc(id: string, connection: RelayConnection, token: unknown) {
+    const error = (status: number, message: string) =>
+      this.send(id, connection, { ch: 'rpc', op: 'error', status, message });
+    if (!tokenMatches(token, this.state.token)) {
+      error(401, 'Unauthorized');
+      return;
+    }
+    if (connection.rpc) {
+      error(409, 'RPC connection already open or opening');
+      return;
+    }
+    const rpc: NonNullable<RelayConnection['rpc']> = {};
+    connection.rpc = rpc;
+    try {
+      const minted = await withTimeout(this.minter.mint(), GATEWAY_READY_TIMEOUT_MS, 'Hermes gateway is not ready');
+      if (this.connections.get(id) !== connection || connection.rpc !== rpc) return;
+      const upstream = new WebSocket(minted.wsUrl, [PROTOCOL, TICKET_PREFIX + minted.ticket], { handshakeTimeout: 10_000 });
+      rpc.upstream = upstream;
+      let opened = false;
+      upstream.on('open', () => {
+        opened = true;
+        keepWebSocketAlive(upstream);
+        this.send(id, connection, { ch: 'rpc', op: 'opened' });
+      });
+      upstream.on('message', (data) => {
+        this.send(id, connection, { ch: 'rpc', op: 'frame', data: data.toString() });
+      });
+      upstream.on('error', () => upstream.terminate());
+      upstream.once('close', (code, reason) => {
+        if (connection.rpc !== rpc) return;
+        connection.rpc = undefined;
+        if (opened) {
+          this.send(id, connection, { ch: 'rpc', op: 'closed', code, reason: reason.toString() });
+        } else {
+          error(502, 'Unable to connect to Hermes gateway');
+        }
+      });
+    } catch {
+      if (connection.rpc !== rpc) return;
+      connection.rpc = undefined;
+      error(503, 'Hermes gateway is not ready');
+    }
+  }
+
+  close() {
+    this.stopped = true;
+    clearTimeout(this.retry);
+    for (const id of this.connections.keys()) this.removeConnection(id);
+    this.socket?.terminate();
+  }
 }
 
 export type BridgeHandle = {
@@ -767,6 +1148,8 @@ export type BridgeHandle = {
   directCode: string | null;
   urls: { label: string; url: string; ip?: string }[];
   pairLinks: string[];
+  relayUrl?: string;
+  relayConnected: boolean;
   close: () => Promise<void>;
 };
 
@@ -777,6 +1160,8 @@ export async function startBridge(options?: {
   newToken?: boolean;
   publicUrl?: string;
   clearPublicUrl?: boolean;
+  relayUrl?: string;
+  clearRelayUrl?: boolean;
   hermesBin?: string;
 }): Promise<BridgeHandle> {
   const host = options?.host ?? '0.0.0.0';
@@ -786,6 +1171,8 @@ export async function startBridge(options?: {
     newToken: options?.newToken,
     publicUrl: options?.publicUrl,
     clearPublicUrl: options?.clearPublicUrl,
+    relayUrl: options?.relayUrl,
+    clearRelayUrl: options?.clearRelayUrl,
   });
   const token = state.token;
   const minter = new TicketMinter(options?.hermesBin);
@@ -819,11 +1206,11 @@ export async function startBridge(options?: {
           { label: 'USB / adb reverse', url: `http://127.0.0.1:${boundPort}`, rank: 9 },
         ];
 
-  const isAuthorized = (req: http.IncomingMessage): boolean => {
-    const auth = String(req.headers.authorization || '');
+  const isAuthorized = (headers: http.IncomingHttpHeaders): boolean => {
+    const auth = String(headers.authorization || '');
     const bearer = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : undefined;
-    const sessionTok = typeof req.headers['x-hermes-session-token'] === 'string'
-      ? req.headers['x-hermes-session-token'].trim()
+    const sessionTok = typeof headers['x-hermes-session-token'] === 'string'
+      ? headers['x-hermes-session-token'].trim()
       : undefined;
     return tokenMatches(bearer, token) || tokenMatches(sessionTok, token);
   };
@@ -837,56 +1224,164 @@ export async function startBridge(options?: {
   };
 
   let boundPort = requestedPort;
+  let relay: RelayHostClient | undefined;
 
-  const server = http.createServer(async (req, res) => {
+  const handleBridgeHttpRequest: BridgeHttpHandler = async ({ method, path: requestPath, headers, bodyBytes }) => {
+    const route = requestPath.split('?')[0];
+    if (method === 'GET' && route === '/health') {
+      const { hermesActive, hermesChecking } = await minter.getHealthStatus(350);
+      return jsonResponse(200, {
+        ok: true,
+        service: 'hermes-remote-bridge',
+        hostId: state.hostId,
+        name: os.hostname(),
+        hermesActive,
+        ...(hermesChecking ? { hermesChecking: true } : {}),
+        relayUrl: state.relayUrl ?? null,
+        relayConnected: relay?.connected ?? false,
+      });
+    }
+
+    const getEndpoints = method === 'GET' && route === '/api/auth/endpoints';
+    const getDirs = method === 'GET' && route === '/api/host/dirs';
+    const getFile = (method === 'GET' || method === 'HEAD') && route === '/api/host/file';
+    const mkdir = method === 'POST' && route === '/api/host/mkdir';
+    const upload = method === 'POST' && route === '/api/host/upload';
+    if (!getEndpoints && !getDirs && !getFile && !mkdir && !upload) {
+      return jsonResponse(404, { error: 'Not found' });
+    }
+    if (!isAuthorized(headers)) return jsonResponse(401, { error: 'Unauthorized' });
+
+    if (getEndpoints) {
+      const endpoints = currentEndpoints(boundPort).filter((e) => !e.url.includes('127.0.0.1') || host === '127.0.0.1');
+      return jsonResponse(200, {
+        ok: true,
+        hostId: state.hostId,
+        name: os.hostname(),
+        urls: uniqueUrls(endpoints.map((e) => e.url)),
+      });
+    }
+
+    if (getDirs) {
+      const requested = new URL(requestPath, 'http://bridge.local').searchParams.get('path') || '';
+      const target = requested ? path.resolve(requested) : os.homedir();
+      const roots = process.platform === 'win32'
+        ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((d) => d + ':\\').filter((d) => {
+            try { return fs.statSync(d).isDirectory(); } catch { return false; }
+          })
+        : ['/'];
+      try {
+        if (!requested && process.platform === 'win32') {
+          return jsonResponse(200, {
+            ok: true, path: '', parent: null, roots,
+            entries: roots.map((d) => ({ name: d, path: d, isDir: true })),
+          });
+        }
+        if (!fs.statSync(target).isDirectory()) throw new Error('Not a directory');
+        const entries = fs.readdirSync(target, { withFileTypes: true })
+          .filter((e) => e.isDirectory())
+          .map((e) => ({ name: e.name, path: path.join(target, e.name), isDir: true }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .slice(0, 500);
+        return jsonResponse(200, {
+          ok: true, path: target, parent: path.dirname(target) === target ? null : path.dirname(target), roots, entries,
+        });
+      } catch (e) {
+        return jsonResponse(400, { error: e instanceof Error ? e.message : 'Unable to open directory' });
+      }
+    }
+
+    if (getFile) {
+      const query = new URL(requestPath, 'http://bridge.local').searchParams;
+      const lookup = resolveHostImagePath(query.get('path') || '');
+      if (!lookup.ok) return jsonResponse(lookup.status, { error: lookup.error });
+      let body = Buffer.alloc(0);
+      try {
+        if (method !== 'HEAD') {
+          const file = await fs.promises.open(lookup.path, 'r');
+          try {
+            const bytes = Buffer.alloc(lookup.size);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+              if (bytesRead === 0) break;
+              offset += bytesRead;
+            }
+            body = bytes.subarray(0, offset);
+          } finally {
+            await file.close();
+          }
+        }
+      } catch {
+        return jsonResponse(500, { error: 'Failed to read image file' });
+      }
+      return {
+        status: 200,
+        headers: {
+          'content-type': lookup.mime,
+          'content-length': String(method === 'HEAD' ? lookup.size : body.length),
+          'cache-control': 'private, max-age=300',
+        },
+        body,
+      };
+    }
+
+    if (mkdir) {
+      try {
+        const body = parseJsonBody(bodyBytes);
+        const parent = path.resolve(String(body?.parent || os.homedir()));
+        const name = String(body?.name || '').trim();
+        if (!name || name.includes('/') || name.includes('\\') || name === '.' || name === '..' ||
+            (process.platform === 'win32' && name.includes(':'))) {
+          throw new Error('Invalid folder name');
+        }
+        const target = path.join(parent, name);
+        fs.mkdirSync(target, { recursive: false });
+        return jsonResponse(200, { ok: true, path: target });
+      } catch (e) {
+        return jsonResponse(400, { error: e instanceof Error ? e.message : 'Failed to create folder' });
+      }
+    }
+
+    try {
+      const body = parseJsonBody(bodyBytes, MAX_UPLOAD_JSON_BYTES);
+      const separators = process.platform === 'win32' ? /[\\/:]/g : /[\\/]/g;
+      const rawName = String(body?.name || 'file').replace(separators, '_').slice(0, 120) || 'file';
+      if (rawName === '.' || rawName === '..') throw new Error('Invalid file name');
+      const mime = String(body?.mime || 'application/octet-stream');
+      const base64 = String(body?.dataBase64 || '');
+      if (!base64) throw new Error('Empty file');
+      const bytes = Buffer.from(base64, 'base64');
+      if (bytes.length > 12 * 1024 * 1024) throw new Error('File exceeds 12 MB');
+      const day = new Date().toISOString().slice(0, 10);
+      const dir = path.join(os.homedir(), '.hermes', 'remote-uploads', day, crypto.randomBytes(6).toString('hex'));
+      fs.mkdirSync(dir, { recursive: true });
+      const target = path.join(dir, rawName);
+      fs.writeFileSync(target, bytes, { flag: 'wx' });
+      return jsonResponse(200, { ok: true, path: target, name: rawName, mime, size: bytes.length });
+    } catch (e) {
+      return jsonResponse(400, { error: e instanceof Error ? e.message : 'Failed to upload file' });
+    }
+  };
+
+  const server = http.createServer({ requireHostHeader: false }, async (req, res) => {
+    const requestPath = req.url || '/';
+    const reqPath = requestPath.split('?')[0];
+    if (req.httpVersion === '1.1' && !req.headers.host && reqPath !== '/pair-local') {
+      res.writeHead(400).end();
+      return;
+    }
     const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     if (allowedBrowserOrigin(requestOrigin) && requestOrigin) {
       res.setHeader('Access-Control-Allow-Origin', requestOrigin);
       res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Hermes-Session-Token');
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
-      return;
-    }
-
-    const reqPath = (req.url || '/').split('?')[0];
-
-    if (req.method === 'GET' && reqPath === '/health') {
-      const { hermesActive, hermesChecking } = await minter.getHealthStatus(350);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          service: 'hermes-remote-bridge',
-          hostId: state.hostId,
-          name: os.hostname(),
-          hermesActive,
-          ...(hermesChecking ? { hermesChecking: true } : {}),
-        }),
-      );
-      return;
-    }
-
-    if (req.method === 'GET' && reqPath === '/api/auth/endpoints') {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
-        return;
-      }
-      const endpoints = currentEndpoints(boundPort).filter((e) => !e.url.includes('127.0.0.1') || host === '127.0.0.1');
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          hostId: state.hostId,
-          name: os.hostname(),
-          urls: uniqueUrls(endpoints.map((e) => e.url)),
-        }),
-      );
       return;
     }
 
@@ -904,7 +1399,7 @@ export async function startBridge(options?: {
 
       let body: any;
       try {
-        body = await readJsonBody(req);
+        body = parseJsonBody(await readBodyBytes(req, MAX_JSON_BYTES));
       } catch {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Invalid JSON' }));
@@ -931,20 +1426,21 @@ export async function startBridge(options?: {
           authMode: 'bearer',
           token,
           urls: uniqueUrls(endpoints.map((e) => e.url)),
+          ...(state.relayUrl ? { relayUrl: state.relayUrl } : {}),
         }),
       );
       return;
     }
 
     if (req.method === 'POST' && reqPath === '/api/auth/ws-ticket') {
-      if (!isAuthorized(req)) {
+      if (!isAuthorized(req.headers)) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Unauthorized' }));
         return;
       }
 
       try {
-        await minter.ensureReady();
+        await withTimeout(minter.ensureReady(), GATEWAY_READY_TIMEOUT_MS, 'Hermes gateway is not ready');
       } catch (e) {
         minter.reset();
         res.writeHead(503, { 'Content-Type': 'application/json' });
@@ -961,145 +1457,15 @@ export async function startBridge(options?: {
     }
 
 
-    if (req.method === 'GET' && reqPath === '/api/host/dirs') {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
-        return;
-      }
-      const query = new URL(req.url || '/', 'http://bridge.local').searchParams;
-      const requested = query.get('path') || '';
-      const home = os.homedir();
-      let target = requested ? path.resolve(requested) : home;
-      const winRoots = process.platform === 'win32'
-        ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((d) => `${d}:\\`).filter((d) => {
-            try { return fs.statSync(d).isDirectory(); } catch { return false; }
-          })
-        : ['/'];
-      try {
-        if (!requested && process.platform === 'win32') {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, path: '', parent: null, roots: winRoots, entries: winRoots.map((d) => ({ name: d, path: d, isDir: true })) }));
-          return;
-        }
-        const stat = fs.statSync(target);
-        if (!stat.isDirectory()) throw new Error('Not a directory');
-        const entries = fs.readdirSync(target, { withFileTypes: true })
-          .filter((e) => e.isDirectory())
-          .map((e) => ({ name: e.name, path: path.join(target, e.name), isDir: true }))
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .slice(0, 500);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
-          ok: true,
-          path: target,
-          parent: path.dirname(target) === target ? null : path.dirname(target),
-          roots: winRoots,
-          entries,
-        }));
-      } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Unable to open directory' }));
-      }
-      return;
-    }
-
-    if ((req.method === 'GET' || req.method === 'HEAD') && reqPath === '/api/host/file') {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
-        return;
-      }
-      const query = new URL(req.url || '/', 'http://bridge.local').searchParams;
-      const lookup = resolveHostImagePath(query.get('path') || '');
-      if (!lookup.ok) {
-        res.writeHead(lookup.status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: lookup.error }));
-        return;
-      }
-      res.writeHead(200, {
-        'Content-Type': lookup.mime,
-        'Content-Length': String(lookup.size),
-        'Cache-Control': 'private, max-age=300',
-      });
-      if (req.method === 'HEAD') {
-        res.end();
-        return;
-      }
-      const stream = fs.createReadStream(lookup.path);
-      stream.on('error', () => {
-        if (!res.headersSent) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Failed to read image file' }));
-        } else {
-          res.destroy();
-        }
-      });
-      stream.pipe(res);
-      return;
-    }
-
-    if (req.method === 'POST' && reqPath === '/api/host/mkdir') {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
-        return;
-      }
-      try {
-        const body = await readJsonBody(req);
-        const parent = path.resolve(String(body?.parent || os.homedir()));
-        const name = String(body?.name || '').trim();
-        if (!name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
-          throw new Error('Invalid folder name');
-        }
-        const target = path.join(parent, name);
-        fs.mkdirSync(target, { recursive: false });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, path: target }));
-      } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Failed to create folder' }));
-      }
-      return;
-    }
-
-    if (req.method === 'POST' && reqPath === '/api/host/upload') {
-      if (!isAuthorized(req)) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
-        return;
-      }
-      try {
-        const body = await readJsonBody(req, 16 * 1024 * 1024);
-        const rawName = String(body?.name || 'file').replace(/[\\/]/g, '_').slice(0, 120) || 'file';
-        const mime = String(body?.mime || 'application/octet-stream');
-        const base64 = String(body?.dataBase64 || '');
-        if (!base64) throw new Error('Empty file');
-        const bytes = Buffer.from(base64, 'base64');
-        if (bytes.length > 12 * 1024 * 1024) throw new Error('File exceeds 12 MB');
-        const day = new Date().toISOString().slice(0, 10);
-        const dir = path.join(os.homedir(), '.hermes', 'remote-uploads', day, crypto.randomBytes(6).toString('hex'));
-        fs.mkdirSync(dir, { recursive: true });
-        const target = path.join(dir, rawName);
-        fs.writeFileSync(target, bytes);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, path: target, name: rawName, mime, size: bytes.length }));
-      } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Failed to upload file' }));
-      }
-      return;
-    }
-
     if (req.method === 'GET' && reqPath === '/pair-local') {
-      if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      if (!canShowLocalPairing(req)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Loopback only' }));
         return;
       }
       const endpoints = currentEndpoints(boundPort).filter((e) => !e.url.includes('127.0.0.1') || host === '127.0.0.1');
       const urls = uniqueUrls(endpoints.map((e) => e.url));
-      const link = buildPairingLink({ urls, token, name: os.hostname(), hostId: state.hostId, auth: 'bearer' });
+      const link = buildBridgePairingLink(state, urls.length ? urls : ['http://127.0.0.1:' + boundPort]);
       const svg = await QRCode.toString(link, {
         type: 'svg',
         margin: 2,
@@ -1148,8 +1514,21 @@ export async function startBridge(options?: {
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
+    let bodyBytes: Buffer = Buffer.alloc(0);
+    if (req.method === 'POST' && isAuthorized(req.headers) &&
+        (reqPath === '/api/host/mkdir' || reqPath === '/api/host/upload')) {
+      try {
+        bodyBytes = await readBodyBytes(req, reqPath === '/api/host/upload' ? MAX_UPLOAD_JSON_BYTES : MAX_JSON_BYTES);
+      } catch {
+        const response = jsonResponse(400, { error: 'body too large' });
+        res.writeHead(response.status, response.headers).end(response.body);
+        return;
+      }
+    }
+    const response = await handleBridgeHttpRequest({
+      method: req.method || 'GET', path: requestPath, headers: req.headers, bodyBytes,
+    }).catch(() => jsonResponse(500, { error: 'Bridge request failed' }));
+    res.writeHead(response.status, response.headers).end(response.body);
   });
 
   const wss = new WebSocketServer({
@@ -1182,7 +1561,7 @@ export async function startBridge(options?: {
 
     let minted: { wsUrl: string; ticket: string };
     try {
-      minted = await minter.mint();
+      minted = await withTimeout(minter.mint(), GATEWAY_READY_TIMEOUT_MS, 'Hermes gateway is not ready');
     } catch {
       minter.reset();
       socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
@@ -1190,7 +1569,8 @@ export async function startBridge(options?: {
       return;
     }
 
-    const upstream = new WebSocket(minted.wsUrl, [PROTOCOL, `${TICKET_PREFIX}${minted.ticket}`]);
+    if (socket.destroyed) return;
+    const upstream = new WebSocket(minted.wsUrl, [PROTOCOL, TICKET_PREFIX + minted.ticket], { handshakeTimeout: 10_000 });
     activeSockets.add(upstream);
 
     let upgraded = false;
@@ -1210,6 +1590,7 @@ export async function startBridge(options?: {
 
     upstream.once('error', cleanupEarly);
     upstream.once('close', cleanupEarly);
+    socket.once('close', cleanupEarly);
 
     upstream.once('open', () => {
       if (socket.destroyed) {
@@ -1217,28 +1598,36 @@ export async function startBridge(options?: {
         return;
       }
       upgraded = true;
+      socket.off('close', cleanupEarly);
       wss.handleUpgrade(req, socket, head, (client) => {
         activeSockets.add(client);
+        upstream.off('error', cleanupEarly);
+        upstream.off('close', cleanupEarly);
+        let closed = false;
 
-        const closeBoth = (code?: number, reason?: Buffer) => {
+        const closeBoth = (code?: number, reason?: Buffer, terminate = false) => {
+          if (closed) return;
+          closed = true;
+          clearClientHeartbeat();
+          clearUpstreamHeartbeat();
           activeSockets.delete(client);
           activeSockets.delete(upstream);
           const safeCode = code && code >= 1000 && code <= 4999 && code !== 1004 && code !== 1005 && code !== 1006
             ? code
             : undefined;
-          try {
-            if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-              if (safeCode) client.close(safeCode, reason);
-              else client.close();
-            }
-          } catch {}
-          try {
-            if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-              if (safeCode) upstream.close(safeCode, reason);
-              else upstream.close();
-            }
-          } catch {}
+          for (const ws of [client, upstream]) {
+            try {
+              if (terminate) ws.terminate();
+              else if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                ws.close(safeCode, safeCode ? reason : undefined);
+              }
+            } catch {}
+          }
         };
+
+        const onMiss = () => closeBoth(undefined, undefined, true);
+        const clearClientHeartbeat = keepWebSocketAlive(client, onMiss);
+        const clearUpstreamHeartbeat = keepWebSocketAlive(upstream, onMiss);
 
         client.on('message', (data, isBinary) => {
           if (upstream.readyState === WebSocket.OPEN) {
@@ -1269,6 +1658,7 @@ export async function startBridge(options?: {
 
   const addr = server.address();
   boundPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
+  if (state.relayUrl) relay = new RelayHostClient(state, minter, handleBridgeHttpRequest);
   const endpoints = currentEndpoints(boundPort);
   const nonLoopbackUrls = uniqueUrls(
     endpoints.filter((e) => !e.url.includes('127.0.0.1') || host === '127.0.0.1').map((e) => e.url),
@@ -1281,18 +1671,19 @@ export async function startBridge(options?: {
     ? encodeDirectPairCode(directIp, boundPort, decodeBytesBase32(state.pairSecret, 5))
     : null;
 
-  const pairLinks = nonLoopbackUrls.length > 0
-    ? [buildPairingLink({ urls: nonLoopbackUrls, token, name: os.hostname(), hostId: state.hostId, auth: 'bearer' })]
+  const pairLinks = nonLoopbackUrls.length > 0 || state.relayUrl
+    ? [buildBridgePairingLink(state, nonLoopbackUrls.length ? nonLoopbackUrls : ['http://127.0.0.1:' + boundPort])]
     : [];
 
   const close = async () => {
+    relay?.close();
+    minter.close();
     for (const sock of [...activeSockets]) {
       try { sock.terminate(); } catch {}
     }
     activeSockets.clear();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    minter.close();
   };
 
   return {
@@ -1304,6 +1695,8 @@ export async function startBridge(options?: {
     directCode,
     urls: endpoints.map(({ label, url, ip }) => ({ label, url, ip })),
     pairLinks,
+    relayUrl: state.relayUrl,
+    get relayConnected() { return relay?.connected ?? false; },
     close,
   };
 }
@@ -1317,13 +1710,7 @@ async function printPairingBanner(params: {
   const { port, state, endpoints, running } = params;
   const nonLoopback = uniqueUrls(endpoints.filter((e) => !e.url.includes('127.0.0.1')).map((e) => e.url));
   const linkUrls = nonLoopback.length ? nonLoopback : [`http://127.0.0.1:${port}`];
-  const pairLink = buildPairingLink({
-    urls: linkUrls,
-    token: state.token,
-    name: os.hostname(),
-    hostId: state.hostId,
-    auth: 'bearer',
-  });
+  const pairLink = buildBridgePairingLink(state, linkUrls);
   const lanCode = formatCode(state.pairSecret, 4);
   const directIp =
     endpoints.find((e) => e.ip?.startsWith('100.'))?.ip ||
@@ -1366,6 +1753,11 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 };
 const MAX_HOST_IMAGE_BYTES = 25 * 1024 * 1024;
 
+function isSensitiveImagePath(candidate: string): boolean {
+  return candidate.toLowerCase().split(/[\\/]+/).some((segment) =>
+    segment === '.ssh' || segment === '.gnupg' || segment.startsWith('remote-bridge'));
+}
+
 function resolveHostImagePath(rawParam: string): { ok: true; path: string; mime: string; size: number } | { ok: false; status: number; error: string } {
   let candidate = String(rawParam || '').trim();
   while (
@@ -1391,25 +1783,29 @@ function resolveHostImagePath(rawParam: string): { ok: true; path: string; mime:
   }
 
   const resolved = path.resolve(candidate);
-  const segments = resolved.toLowerCase().split(/[\\/]+/).filter(Boolean);
-  if (segments.some((seg) => seg === '.ssh' || seg === '.gnupg' || seg.startsWith('remote-bridge'))) {
+  if (isSensitiveImagePath(resolved)) {
     return { ok: false, status: 403, error: 'Access to sensitive path denied' };
   }
 
-  const mime = IMAGE_MIME_BY_EXT[path.extname(resolved).toLowerCase()];
-  if (!mime) {
+  if (!IMAGE_MIME_BY_EXT[path.extname(resolved).toLowerCase()]) {
     return { ok: false, status: 403, error: 'Only image files are allowed' };
   }
 
   try {
-    const stat = fs.statSync(resolved);
+    const realPath = fs.realpathSync(resolved);
+    if (isSensitiveImagePath(realPath)) {
+      return { ok: false, status: 403, error: 'Access to sensitive path denied' };
+    }
+    const mime = IMAGE_MIME_BY_EXT[path.extname(realPath).toLowerCase()];
+    if (!mime) return { ok: false, status: 403, error: 'Only image files are allowed' };
+    const stat = fs.statSync(realPath);
     if (!stat.isFile()) {
       return { ok: false, status: 404, error: 'Image file not found' };
     }
     if (stat.size > MAX_HOST_IMAGE_BYTES) {
       return { ok: false, status: 413, error: 'Image exceeds 25 MB limit' };
     }
-    return { ok: true, path: resolved, mime, size: stat.size };
+    return { ok: true, path: realPath, mime, size: stat.size };
   } catch {
     return { ok: false, status: 404, error: 'Image file not found' };
   }
@@ -1779,6 +2175,10 @@ function parseCliArgs(argv: string[]) {
   let supervised = false;
   let publicUrl: string | undefined;
   let clearPublicUrl = false;
+  let relayUrl: string | undefined;
+  let clearRelayUrl = false;
+  let configureRelay = false;
+  let revokeRelay = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -1792,8 +2192,18 @@ function parseCliArgs(argv: string[]) {
     else if (arg === '--supervised') supervised = true;
     else if (arg === '--public-url' && argv[i + 1]) publicUrl = argv[++i];
     else if (arg === '--clear-public-url') clearPublicUrl = true;
+    else if (arg === '--relay-url') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error('--relay-url requires a URL');
+      relayUrl = argv[++i];
+      clearRelayUrl = false;
+    } else if (arg === '--clear-relay-url') {
+      clearRelayUrl = true;
+      relayUrl = undefined;
+    } else if (arg === '--configure-relay') configureRelay = true;
+    else if (arg === '--revoke-relay-host') revokeRelay = true;
   }
-  return { host, port, token, newToken, printPair, installStartup, uninstallStartup, supervised, publicUrl, clearPublicUrl };
+  return { host, port, token, newToken, printPair, installStartup, uninstallStartup, supervised, publicUrl,
+    clearPublicUrl, relayUrl, clearRelayUrl, configureRelay, revokeRelay };
 }
 
 async function runSupervisedLoop(opts: { host: string; port: number; token?: string; publicUrl?: string; clearPublicUrl?: boolean }) {
@@ -1893,6 +2303,21 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve
 if (isMain) {
   const opts = parseCliArgs(process.argv.slice(2));
 
+  if (opts.revokeRelay) {
+    const saved = readValidStateFile(stateFilePath()) ?? readValidStateFile(backupStateFilePath());
+    const revoked = saved?.hostId && saved.token && saved.pairSecret && saved.relayUrl && saved.relayHostSecret
+      ? await revokeRelayHost({ ...saved, hostId: saved.hostId, token: saved.token, pairSecret: saved.pairSecret })
+      : false;
+    console.log(JSON.stringify({ revoked }));
+    process.exit(0);
+  }
+
+  if (opts.configureRelay) {
+    const state = loadOrCreateBridgeState(opts);
+    console.log(JSON.stringify({ relayUrl: state.relayUrl ?? null }));
+    process.exit(0);
+  }
+
   if (opts.uninstallStartup) {
     uninstallBridgeStartup(opts.port);
     process.exit(0);
@@ -1904,6 +2329,8 @@ if (isMain) {
       newToken: opts.newToken,
       publicUrl: opts.publicUrl,
       clearPublicUrl: opts.clearPublicUrl,
+      relayUrl: opts.relayUrl,
+      clearRelayUrl: opts.clearRelayUrl,
     });
     installBridgeStartup(opts.port);
     // Give background service a moment, then print pairing info
@@ -1918,6 +2345,7 @@ if (isMain) {
   }
 
   if (opts.supervised) {
+    if (opts.relayUrl || opts.clearRelayUrl || opts.newToken) loadOrCreateBridgeState(opts);
     await runSupervisedLoop(opts);
     process.exit(0);
   }
@@ -1928,6 +2356,8 @@ if (isMain) {
       newToken: opts.newToken,
       publicUrl: opts.publicUrl,
       clearPublicUrl: opts.clearPublicUrl,
+      relayUrl: opts.relayUrl,
+      clearRelayUrl: opts.clearRelayUrl,
     });
     const endpoints = [
       ...collectHostEndpoints(opts.port, state.publicUrl, true),

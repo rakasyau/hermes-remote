@@ -20,17 +20,17 @@ import { useHermesNotifications } from '../components/HermesNotificationProvider
 import { Button, Card, Pill } from '../components/ui';
 import {
   connectRemote,
-  connectSmartRemote,
   discoverAndRedeemLanCode,
   isLoopbackUrl,
   normalizeBaseUrl,
   parseAttachJson,
   parsePairingLink,
   redeemPairCode,
+  testPairingConnection,
 } from '../lib/hermes/connect';
 import { useGateways } from '../lib/hermes/context';
 import { decodePairInput } from '../lib/hermes/pairing';
-import type { AuthMode, GatewayConfig, HostStatus, NetworkVia } from '../lib/hermes/types';
+import type { AuthMode, GatewayConfig, GatewayConnectionState, HostStatus, NetworkVia } from '../lib/hermes/types';
 import { LanguageSwitch, useI18n } from '../lib/i18n';
 import { KeyboardShiftView } from '../lib/useKeyboardInset';
 import { theme } from '../theme';
@@ -41,17 +41,35 @@ const viaLabels: Record<NetworkVia, { id: string; en: string }> = {
   lan: { id: 'LAN', en: 'LAN' },
   tailscale: { id: 'Tailscale', en: 'Tailscale' },
   public: { id: 'Internet', en: 'Internet' },
+  relay: { id: 'Relay E2EE', en: 'E2EE Relay' },
   local: { id: 'Lokal', en: 'Local' },
 };
 
 function statusBadge(
   status: HostStatus | undefined,
   lang: 'id' | 'en',
+  connState?: GatewayConnectionState,
+  activeVia?: NetworkVia,
 ): { tone: 'ok' | 'accent' | 'muted' | 'danger'; label: string } {
+  if (connState === 'reconnecting') {
+    return { tone: 'accent', label: lang === 'en' ? 'Reconnecting…' : 'Menyambung ulang…' };
+  }
+  if (connState === 'connecting') {
+    return { tone: 'accent', label: lang === 'en' ? 'Connecting…' : 'Menyambung…' };
+  }
+  if (connState === 'connected') {
+    const viaKey = activeVia ?? status?.via;
+    const via = viaKey ? viaLabels[viaKey][lang] : '';
+    const onlineWord = lang === 'en' ? 'Online' : 'Aktif';
+    return { tone: 'ok', label: via ? `${onlineWord} · ${via}` : onlineWord };
+  }
   if (!status || status.state === 'checking') {
     return { tone: 'muted', label: lang === 'en' ? 'Checking…' : 'Mengecek…' };
   }
   if (status.state === 'online') {
+    if (connState === 'offline') {
+      return { tone: 'danger', label: lang === 'en' ? 'Disconnected' : 'Terputus' };
+    }
     const via = status.via ? viaLabels[status.via][lang] : '';
     const onlineWord = lang === 'en' ? 'Online' : 'Aktif';
     return { tone: 'ok', label: via ? `${onlineWord} · ${via}` : onlineWord };
@@ -80,7 +98,20 @@ export default function GatewaysScreen({
   onSelectedHost?: () => void;
 } = {}) {
   const { tx, lang } = useI18n();
-  const { gateways, statuses, refreshStatuses, addGateway, removeGateway, connect, selectGateway, error, clearError } = useGateways();
+  const {
+    gateways,
+    activeId,
+    statuses,
+    connectionStates,
+    getActiveVia,
+    refreshStatuses,
+    addGateway,
+    removeGateway,
+    connect,
+    selectGateway,
+    error,
+    clearError,
+  } = useGateways();
   const {
     installedVersion,
     checking: updateChecking,
@@ -103,6 +134,7 @@ export default function GatewaysScreen({
   const [showManual, setShowManual] = useState(false);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [relayUrl, setRelayUrl] = useState('');
   const [token, setToken] = useState('');
   const [authMode, setAuthMode] = useState<AuthMode>('bearer');
   const [attachJson, setAttachJson] = useState('');
@@ -119,6 +151,7 @@ export default function GatewaysScreen({
     setShowManual(false);
     setName('');
     setUrl('');
+    setRelayUrl('');
     setToken('');
     setAttachJson('');
     setAuthMode('bearer');
@@ -150,6 +183,7 @@ export default function GatewaysScreen({
       const pairing = parsePairingLink(value);
       if (pairing) {
         setUrl(pairing.url);
+        if (pairing.relayUrl) setRelayUrl(pairing.relayUrl);
         setToken(pairing.token);
         setAuthMode(pairing.auth || (pairing.token ? 'bearer' : 'none'));
         if (pairing.name && !name) setName(pairing.name);
@@ -175,7 +209,7 @@ export default function GatewaysScreen({
       if (parsedLink) {
         const mode: AuthMode = parsedLink.auth || (parsedLink.token ? 'bearer' : 'none');
         setFormHint(tx('Menguji koneksi ke komputer host…', 'Testing connection to host computer…'));
-        const { socket, activeUrl, syncedUrls } = await connectSmartRemote(
+        const { activeUrl, syncedUrls } = await testPairingConnection(
           {
             id: 'probe',
             name: parsedLink.name || parsedLink.url,
@@ -183,11 +217,11 @@ export default function GatewaysScreen({
             baseUrl: parsedLink.url,
             urls: parsedLink.urls,
             hostId: parsedLink.hostId,
+            relayUrl: parsedLink.relayUrl,
             authMode: mode,
           },
           parsedLink.token || null,
         );
-        socket.close();
         const id = await addGateway(
           {
             id: newId(),
@@ -196,6 +230,7 @@ export default function GatewaysScreen({
             baseUrl: activeUrl,
             urls: syncedUrls?.length ? syncedUrls : parsedLink.urls,
             hostId: parsedLink.hostId,
+            relayUrl: parsedLink.relayUrl,
             authMode: mode,
           },
           parsedLink.token,
@@ -223,6 +258,7 @@ export default function GatewaysScreen({
           baseUrl: redeemed.urls[0],
           urls: redeemed.urls,
           hostId: redeemed.hostId,
+          relayUrl: redeemed.relayUrl,
           authMode: redeemed.authMode,
         },
         redeemed.token,
@@ -265,12 +301,14 @@ export default function GatewaysScreen({
             throw e;
           }
         }
+        const cleanRelay = relayUrl.trim() ? normalizeBaseUrl(relayUrl) : undefined;
         config = {
           id: newId(),
           name: name.trim() || clean,
           kind: 'remote',
           baseUrl: clean,
           urls: [clean],
+          ...(cleanRelay ? { relayUrl: cleanRelay } : {}),
           authMode,
         };
       }
@@ -419,6 +457,18 @@ export default function GatewaysScreen({
             value={url}
             onChangeText={onUrlChange}
             placeholder="http://192.168.1.5:8765"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholderTextColor={theme.dim}
+            style={styles.input}
+          />
+
+          <Text style={styles.fieldLabel}>{tx('URL Relay E2EE (opsional)', 'E2EE Relay URL (optional)')}</Text>
+          <TextInput
+            value={relayUrl}
+            onChangeText={setRelayUrl}
+            placeholder="https://hermes-relay.example.workers.dev"
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -690,11 +740,16 @@ export default function GatewaysScreen({
 
         {gateways.map((gateway) => {
           const st = statuses[gateway.id];
-          const badge = statusBadge(st, lang);
-          const routeCount = gateway.urls?.length || 1;
+          const connState = connectionStates[gateway.id];
+          const activeVia = getActiveVia(gateway.id);
+          const badge = statusBadge(st, lang, gateway.id === activeId ? connState : undefined, activeVia);
+          const routeCount = (gateway.urls?.length || 0) + (gateway.relayUrl ? 1 : 0) || 1;
           const routeWord = routeCount === 1 ? tx('jalur', 'route') : tx('jalur', 'routes');
-          const statusSub = st?.state === 'online' || st?.state === 'hermes_stopped'
-            ? `${st.activeUrl || gateway.baseUrl}${typeof st.latencyMs === 'number' ? ` · ${st.latencyMs} ms` : ''} · ${routeCount} ${routeWord}`
+          const liveUrl = connState === 'connected' && activeVia === 'relay'
+            ? (gateway.relayUrl || st?.activeUrl || gateway.baseUrl)
+            : (st?.activeUrl || gateway.baseUrl);
+          const statusSub = st?.state === 'online' || st?.state === 'hermes_stopped' || connState === 'connected'
+            ? `${liveUrl}${typeof st?.latencyMs === 'number' ? ` · ${st.latencyMs} ms` : ''} · ${routeCount} ${routeWord}`
             : st?.state === 'offline'
               ? tx(`Tidak terjangkau · ${routeCount} ${routeWord} tersimpan`, `Unreachable · ${routeCount} saved ${routeWord}`)
               : gateway.baseUrl;

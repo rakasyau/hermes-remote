@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 let _rest = () => { throw new Error('hermes-remote: backend not registered') }
 const api = (path, opts) => _rest(path, opts)
 
-function ActionButton({ children, onClick, disabled, tone = 'ghost' }) {
+function ActionButton({ children, onClick, disabled, tone = 'ghost', type = 'button' }) {
   const base = 'rounded-md px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50'
   const style =
     tone === 'primary'
@@ -17,7 +17,7 @@ function ActionButton({ children, onClick, disabled, tone = 'ghost' }) {
         ? 'border border-(--ui-danger, #f87171) text-(--ui-danger, #f87171) hover:bg-(--ui-surface-raised)'
         : 'border border-(--ui-border) text-(--ui-text-primary) hover:bg-(--ui-surface-raised)'
   return jsx('button', {
-    type: 'button', onClick, disabled,
+    type, onClick, disabled,
     className: base + ' ' + style,
     children
   })
@@ -60,6 +60,7 @@ function Panel() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [confirmUnpair, setConfirmUnpair] = useState(false)
+  const [relayUrl, setRelayUrl] = useState('')
 
   const run = useCallback(async (label, fn) => {
     setBusy(label); setError('')
@@ -68,32 +69,34 @@ function Panel() {
     finally { setBusy('') }
   }, [])
 
-  const refresh = useCallback(() => run('status', async () => {
+  const load = useCallback(async () => {
     const [s, p] = await Promise.all([api('status'), api('pair').catch(() => null)])
     setStatus(s)
     setInfo(p && p.success ? p : null)
     setConfirmUnpair(false)
-  }), [run])
+    setRelayUrl(s.relayUrl || '')
+  }, [])
+  const refresh = useCallback(() => run('status', load), [run, load])
 
   useEffect(() => { refresh() }, [refresh])
 
   const onStart = () => run('start', async () => {
     const result = await api('start', { method: 'POST', body: {}, timeoutMs: 30000 })
     if (!result.success) throw new Error(result.error || 'Failed to start bridge')
-    await refresh()
+    await load()
   })
 
   const onStop = () => run('stop', async () => {
     const result = await api('stop', { method: 'POST', body: {}, timeoutMs: 15000 })
     if (!result.success) throw new Error(result.error || 'Failed to stop bridge')
-    await refresh()
+    await load()
   })
 
   const onToggleAutostart = () => run('autostart', async () => {
     const nextEnabled = !(status && status.autostartInstalled)
     const result = await api('autostart', { method: 'POST', body: { enabled: nextEnabled }, timeoutMs: 25000 })
     if (!result.success) throw new Error(result.error || 'Failed to update auto-start')
-    await refresh()
+    await load()
   })
 
   const onUnpair = () => {
@@ -102,7 +105,7 @@ function Panel() {
       const result = await api('unpair', { method: 'POST', body: {}, timeoutMs: 15000 })
       if (!result.success) throw new Error(result.error || 'Failed to revoke pairing')
       setConfirmUnpair(false)
-      await refresh()
+      await load()
     })
   }
 
@@ -114,6 +117,13 @@ function Panel() {
   const online = !!(status && status.success && status.bridgeRunning)
   const hermes = !!(status && status.hermesActive)
   const autostart = !!(status && status.autostartInstalled)
+  const configuredRelay = status?.relayUrl || ''
+  const relayConnected = !!status?.relayConnected
+  const setRelay = (value) => run('relay', async () => {
+    const result = await api('relay', { method: 'POST', body: { value }, timeoutMs: 35000 })
+    if (!result.success) throw new Error(result.error || 'Failed to update the relay')
+    await load()
+  })
 
   return jsxs('div', {
     className: 'w-full max-w-3xl px-1 py-4 text-sm',
@@ -140,7 +150,7 @@ function Panel() {
       }),
 
       error
-        ? jsx('div', { className: 'mt-3 rounded-md border border-(--ui-danger, #f87171) px-3 py-2 text-xs text-(--ui-danger, #f87171)', children: error })
+        ? jsx('div', { role: 'alert', className: 'mt-3 rounded-md border border-(--ui-danger, #f87171) px-3 py-2 text-xs text-(--ui-danger, #f87171)', children: error })
         : null,
 
       online
@@ -164,6 +174,9 @@ function Panel() {
                 children: [
                   jsx(CodeField, { label: 'Wi-Fi / LAN code (8 chars)', value: info && info.lanCode, onCopy: () => copy(info && info.lanCode) }),
                   jsx(CodeField, { label: 'Cross-network code (15/18 chars)', value: info && info.directCode, onCopy: () => copy(info && info.directCode) }),
+                  info?.pairLink
+                    ? jsx(CodeField, { label: 'Pairing link', value: info.pairLink, onCopy: () => copy(info.pairLink) })
+                    : null,
                   info && info.urls && info.urls.length
                     ? jsxs('div', {
                         className: 'flex flex-col gap-1',
@@ -181,6 +194,54 @@ function Panel() {
             ]
           })
         : jsx('p', { className: 'mt-4 text-xs text-(--ui-text-tertiary)', children: 'Start the bridge to display the pairing QR code and codes.' }),
+
+      jsxs('form', {
+        className: 'mt-5 border-t border-(--ui-border) pt-4',
+        'aria-busy': busy === 'relay',
+        onSubmit: (event) => {
+          event.preventDefault()
+          if (relayUrl.trim() && relayUrl.trim() !== configuredRelay && !busy) setRelay(relayUrl.trim())
+        },
+        children: [
+          jsxs('div', {
+            className: 'flex flex-wrap items-center gap-2',
+            children: [
+              jsx('label', { htmlFor: 'hermes-remote-relay-url', className: 'font-medium text-(--ui-text-primary)', children: 'Relay URL' }),
+              jsx('span', {
+                id: 'hermes-remote-relay-status',
+                role: 'status',
+                className: 'text-xs text-(--ui-text-secondary)',
+                children: !status ? 'Checking…' : !configuredRelay ? 'Off' : relayConnected ? 'Connected' : 'Disconnected'
+              })
+            ]
+          }),
+          jsxs('div', {
+            className: 'mt-2 flex flex-wrap items-center gap-2',
+            children: [
+              jsx('input', {
+                id: 'hermes-remote-relay-url',
+                type: 'url',
+                value: relayUrl,
+                onChange: (event) => setRelayUrl(event.target.value),
+                disabled: busy !== '',
+                autoCapitalize: 'none',
+                spellCheck: false,
+                'aria-describedby': 'hermes-remote-relay-status',
+                placeholder: 'https://relay.example.com',
+                className: 'min-w-0 flex-1 basis-56 rounded-md border border-(--ui-border) bg-(--ui-surface-raised) px-2.5 py-1.5 text-sm text-(--ui-text-primary) focus-visible:outline-2 focus-visible:outline-(--ui-accent) disabled:opacity-50'
+              }),
+              jsx(ActionButton, {
+                type: 'submit',
+                disabled: busy !== '' || !relayUrl.trim() || relayUrl.trim() === configuredRelay,
+                children: busy === 'relay' ? 'Saving…' : 'Save relay'
+              }),
+              configuredRelay
+                ? jsx(ActionButton, { disabled: busy !== '', onClick: () => setRelay('off'), children: 'Turn off' })
+                : null
+            ]
+          })
+        ]
+      }),
 
       jsxs('div', {
         className: 'mt-5 flex flex-wrap gap-2 border-t border-(--ui-border) pt-4',

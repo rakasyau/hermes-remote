@@ -1,6 +1,6 @@
 {
   "name": "hermes-remote",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Open-source mobile remote control for Hermes Desktop & Gateway over LAN, Tailscale, or public tunnels",
   "license": "MIT",
   "repository": {
@@ -21,10 +21,13 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
+    "@noble/ciphers": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "expo": "~58.1.0",
     "expo-build-properties": "~58.0.12",
     "expo-camera": "~58.0.14",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-document-picker": "~58.0.5",
     "expo-file-system": "~58.0.15",
     "expo-font": "~58.0.12",
@@ -60,7 +63,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --no-warnings --experimental-strip-types --import ./src/components/__tests__/register.mjs --test tests/projects.test.mts src/lib/__tests__/i18n.test.ts src/lib/__tests__/notifications.test.ts src/lib/__tests__/scrollBottom.test.ts src/lib/__tests__/appUpdate.test.ts src/lib/hermes/__tests__/attachments.test.ts src/lib/hermes/__tests__/bridgeCompat.test.ts src/lib/hermes/__tests__/capabilities.test.ts src/lib/hermes/__tests__/connect.test.ts src/lib/hermes/__tests__/media.test.ts src/lib/hermes/__tests__/prompts.test.ts src/lib/hermes/__tests__/sessionModel.test.ts src/lib/hermes/__tests__/sessions.test.ts src/components/__tests__/ansi.test.ts src/components/__tests__/grouping.test.tsx src/components/__tests__/markdown.test.ts src/components/__tests__/normalize.test.ts src/components/__tests__/PromptSheetCard.test.tsx src/components/__tests__/smoke.test.tsx src/components/__tests__/streaming.test.tsx src/components/__tests__/TranscriptMessage.test.tsx",
+    "test": "node --no-warnings --experimental-strip-types --import ./src/components/__tests__/register.mjs --test tests/projects.test.mts src/lib/__tests__/i18n.test.ts src/lib/__tests__/notifications.test.ts src/lib/__tests__/scrollBottom.test.ts src/lib/__tests__/appUpdate.test.ts src/lib/hermes/__tests__/attachments.test.ts src/lib/hermes/__tests__/bridgeCompat.test.ts src/lib/hermes/__tests__/capabilities.test.ts src/lib/hermes/__tests__/connect.test.ts src/lib/hermes/__tests__/e2ee.test.ts src/lib/hermes/__tests__/media.test.ts src/lib/hermes/__tests__/prompts.test.ts src/lib/hermes/__tests__/reconnect.test.ts src/lib/hermes/__tests__/relayClient.test.ts src/lib/hermes/__tests__/sessionModel.test.ts src/lib/hermes/__tests__/sessions.test.ts src/components/__tests__/ansi.test.ts src/components/__tests__/grouping.test.tsx src/components/__tests__/markdown.test.ts src/components/__tests__/normalize.test.ts src/components/__tests__/PromptSheetCard.test.tsx src/components/__tests__/smoke.test.tsx src/components/__tests__/streaming.test.tsx src/components/__tests__/TranscriptMessage.test.tsx",
     "bridge": "node --no-warnings --experimental-strip-types scripts/lan-bridge.mts",
     "build:plugin-bridge": "node --no-warnings --experimental-strip-types scripts/build-plugin-bridge.mts",
     "pair": "node --no-warnings --experimental-strip-types scripts/lan-bridge.mts --print-pair",

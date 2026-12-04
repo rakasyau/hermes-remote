@@ -29,6 +29,7 @@ export default function WorkspaceScreen() {
   const {
     gateways,
     activeGateway,
+    activeVia,
     statuses,
     connectionStates,
     socketEpoch,
@@ -149,11 +150,11 @@ export default function WorkspaceScreen() {
   const isConnecting = connState === 'connecting' || connState === 'reconnecting';
   const dotColor = isConnecting
     ? theme.accent
-    : connState === 'connected' || hostStatus?.state === 'online'
+    : connState === 'connected'
       ? theme.ok
       : hostStatus?.state === 'hermes_stopped'
         ? theme.warn
-        : hostStatus?.state === 'offline' || connState === 'offline'
+        : connState === 'offline' || hostStatus?.state === 'offline'
           ? theme.danger
           : theme.muted;
 
@@ -161,9 +162,11 @@ export default function WorkspaceScreen() {
     ? tx('Menyambung ulang…', 'Reconnecting…')
     : connState === 'connecting'
       ? tx('Menyambung…', 'Connecting…')
-      : connState === 'offline' && hostStatus?.state !== 'online'
-        ? tx('Terputus', 'Offline')
-        : null;
+      : connState === 'connected' && activeVia === 'relay'
+        ? tx('Relay E2EE', 'E2EE Relay')
+        : connState === 'offline'
+          ? tx('Terputus', 'Offline')
+          : null;
 
   return (
     <SafeAreaView style={styles.screen} edges={['left', 'right']}>

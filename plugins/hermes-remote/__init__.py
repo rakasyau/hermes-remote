@@ -12,7 +12,7 @@ TOOLSET = 'remote'
 def register(ctx):
     configured = (ctx.get_config('project', default='') or '').strip()
     project = configured or tools._resolve_default_project()
-    tools.configure(project)
+    tools.configure(project, ctx.get_config('relay_url', default='') or '')
 
     def _wrap(name):
         fn = tools.HANDLERS[name]
@@ -42,7 +42,7 @@ def register(ctx):
         name='remote',
         handler=_slash_handler,
         description='Hermes Remote phone pairing & bridge status',
-        args_hint='status|pair|start|stop|autostart|unpair',
+        args_hint='status|pair|start|stop|autostart|relay|unpair',
     )
 
     skills_dir = Path(__file__).parent / 'skills'
@@ -69,6 +69,8 @@ def _setup_argparse(subparser):
     subs.add_parser('stop', help='Stop the running bridge')
     autostart_p = subs.add_parser('autostart', help='Enable or disable OS login auto-start')
     autostart_p.add_argument('state', nargs='?', choices=['on', 'off', 'status'], default='status')
+    relay_p = subs.add_parser('relay', help='Set a relay URL, turn it off, or check its status')
+    relay_p.add_argument('value', nargs='?', default='status', metavar='url|off|status')
     subs.add_parser('unpair', help='Revoke pairing and delete host credentials')
     subparser.set_defaults(func=_cli_handler)
 
@@ -84,6 +86,10 @@ def _format(result):
         lines.append('Host      : ' + str(data.get('hostId') or '-'))
     if 'autostartInstalled' in data:
         lines.append('Auto-start: ' + ('enabled' if data['autostartInstalled'] else 'disabled'))
+    if 'relayUrl' in data:
+        url = data['relayUrl']
+        status = 'connected' if data.get('relayConnected') else 'disconnected'
+        lines.append('Relay     : ' + (f'{url} ({status})' if url else 'off'))
     if 'lanCode' in data:
         lines.append('LAN code  : ' + str(data.get('lanCode') or '-'))
         lines.append('Direct    : ' + str(data.get('directCode') or '-'))
@@ -106,7 +112,13 @@ def _cli_handler(args):
         parsed = json.loads(raw)
         if parsed.get('success'):
             banner = tools.terminal_pair_banner()
-            print(banner if banner else _format(raw))
+            if banner:
+                print(banner)
+            else:
+                print(_format(raw))
+                link = tools.local_pair_link(parsed)
+                if link:
+                    print('Pairing link: ' + link)
         else:
             print(_format(raw))
     elif cmd == 'start':
@@ -125,10 +137,15 @@ def _cli_handler(args):
                 print('Error: ' + str(result.get('error', 'unknown')))
             else:
                 print('Auto-start ' + ('enabled.' if result.get('autostartInstalled') else 'disabled.'))
+    elif cmd == 'relay':
+        print(_format(tools.remote_pair_relay({'value': getattr(args, 'value', 'status')})))
     elif cmd == 'unpair':
         result = json.loads(tools.remote_pair_unpair({}))
-        print('Pairing revoked. Credentials removed: ' + ('yes' if result.get('credentialsRemoved') else 'none found'))
-        print(result.get('note', ''))
+        if result.get('success'):
+            print('Pairing revoked. Credentials removed: ' + ('yes' if result.get('credentialsRemoved') else 'none found'))
+            print(result.get('note', ''))
+        else:
+            print('Error: ' + str(result.get('error', 'unknown')))
     else:
         print('hermes remote <command>\n\n'
               '  status         check bridge, Hermes gateway & auto-start status\n'
@@ -137,12 +154,17 @@ def _cli_handler(args):
               '  stop           stop the running bridge\n'
               '  autostart on   enable auto-start when your computer boots\n'
               '  autostart off  disable auto-start\n'
+              '  relay url|off|status  configure the outbound relay\n'
               '  unpair         revoke pairing and delete host credentials\n')
     return None
 
 
 def _slash_handler(raw_args='', **kwargs):
-    cmd = (raw_args or '').strip().lower() or 'status'
+    raw = (raw_args or '').strip()
+    cmd = raw.lower() or 'status'
+    words = raw.split(maxsplit=1)
+    if words and words[0].lower() == 'relay':
+        return _format(tools.remote_pair_relay({'value': words[1] if len(words) == 2 else 'status'}))
     if cmd in ('pair', 'qr', 'code'):
         return _format(tools.remote_pair_info({}))
     if cmd in ('start', 'run'):
@@ -160,8 +182,10 @@ def _slash_handler(raw_args='', **kwargs):
         return 'Auto-start disabled.' if result.get('success') else ('Error: ' + str(result.get('error', 'unknown')))
     if cmd in ('unpair', 'reset'):
         result = json.loads(tools.remote_pair_unpair({}))
+        if not result.get('success'):
+            return 'Error: ' + str(result.get('error', 'unknown'))
         return ('Pairing revoked. Credentials removed: '
                 + ('yes' if result.get('credentialsRemoved') else 'none found'))
     if cmd in ('status', 'check', ''):
         return _format(tools.remote_pair_status({}))
-    return 'Usage: /remote status, /remote pair, /remote autostart on|off, /remote start, /remote stop, or /remote unpair'
+    return 'Usage: /remote status, /remote pair, /remote autostart on|off, /remote relay url|off|status, /remote start, /remote stop, or /remote unpair'
