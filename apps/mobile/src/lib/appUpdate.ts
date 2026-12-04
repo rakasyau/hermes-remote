@@ -5,7 +5,7 @@ export const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
 
 // Fallback when running on web or in unit tests without native PackageManager.
-const FALLBACK_APP_VERSION = '0.3.0';
+const FALLBACK_APP_VERSION = '0.4.0';
 
 export type ApkDownloadProgress = {
   receivedBytes: number;

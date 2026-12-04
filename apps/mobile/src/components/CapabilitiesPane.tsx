@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -20,6 +20,7 @@ import type { RpcLike } from '../lib/hermes/sessionModel';
 import { useI18n } from '../lib/i18n';
 import { theme } from '../theme';
 import { TranscriptMessage } from './TranscriptMessage';
+import { Button, Empty, PaneError, PaneSearch, Pill, paneStyles } from './ui';
 
 type CapSection = 'skills' | 'plugins' | 'mcp';
 
@@ -204,45 +205,42 @@ export function CapabilitiesPane({
     return list.filter((s) => `${s.name} ${s.category} ${s.description}`.toLowerCase().includes(needle));
   }, [hubMode, hubResults, query, skills]);
 
+  const refreshSection = () => section === 'skills' && hubMode ? fetchHub(query) : loadSection(section);
+  const reload = () => section === 'plugins' || (section === 'skills' && hubMode) ? refreshSection() : reloadSkillsOrMcp();
+
   return (
     <View style={styles.screen}>
-      <View style={styles.toolbar}>
-        <Text style={styles.heading} accessibilityRole="header">{tx('Kemampuan', 'Capabilities')}</Text>
-        <View style={styles.toolbarActions}>
+      <View style={paneStyles.toolbar}>
+        <Text style={paneStyles.heading} accessibilityRole="header">{tx('Kemampuan', 'Capabilities')}</Text>
+        <View style={paneStyles.toolbarActions}>
           {section === 'skills' ? (
             <Pressable
               onPress={toggleHubMode}
-              style={[styles.secondaryBtn, hubMode && styles.secondaryActive]}
+              style={({ pressed }) => [styles.secondaryBtn, hubMode && paneStyles.filterActive, pressed && styles.pressed]}
               accessibilityRole="button"
             >
-              <Text style={[styles.secondaryText, hubMode && { color: theme.accent }]}>
+              <Text style={[styles.secondaryText, hubMode && paneStyles.filterTextActive]}>
                 {hubMode ? tx('Terpasang', 'Installed') : tx('Cari Hub', 'Search Hub')}
               </Text>
             </Pressable>
           ) : null}
           <Pressable
-            onPress={() => {
-              if (section === 'skills' && hubMode) {
-                fetchHub(query).catch(() => {});
-              } else if (section === 'plugins') {
-                loadSection('plugins').catch(() => {});
-              } else {
-                reloadSkillsOrMcp().catch(() => {});
-              }
-            }}
-            disabled={busyId === '__reload__'}
-            style={styles.iconBtn}
+            onPress={reload}
+            disabled={loading || busyId === '__reload__'}
+            hitSlop={4}
+            style={({ pressed }) => [paneStyles.iconButton, paneStyles.outline, pressed && paneStyles.pressed]}
             accessibilityRole="button"
             accessibilityLabel={tx('Muat ulang', 'Reload')}
+            accessibilityState={{ busy: loading || busyId === '__reload__', disabled: loading || busyId === '__reload__' }}
           >
-            {busyId === '__reload__'
+            {loading || busyId === '__reload__'
               ? <ActivityIndicator size="small" color={theme.accent} />
               : <Ionicons name="refresh-outline" size={17} color={theme.muted} />}
           </Pressable>
         </View>
       </View>
 
-      <View style={styles.segmentRow}>
+      <View style={paneStyles.filterRow}>
         {([
           ['skills', 'Skills'],
           ['plugins', tx('Plugin', 'Plugins')],
@@ -253,43 +251,28 @@ export function CapabilitiesPane({
             <Pressable
               key={id}
               onPress={() => { setSection(id); setNotice(''); setError(''); }}
+              hitSlop={5}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+              style={({ pressed }) => [paneStyles.filterChip, active && paneStyles.filterActive, pressed && styles.pressed]}
             >
-              <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{label}</Text>
+              <Text style={[paneStyles.filterText, active && paneStyles.filterTextActive]}>{label}</Text>
             </Pressable>
           );
         })}
       </View>
 
       {section === 'skills' ? (
-        <View style={styles.searchRow}>
-          <Ionicons name="search" size={15} color={theme.dim} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={() => { if (hubMode) fetchHub(query).catch(() => {}); }}
-            placeholder={hubMode ? tx('Cari skill di Hub lalu tekan enter…', 'Search Hub skills then press enter…') : tx('Filter skill…', 'Filter skills…')}
-            placeholderTextColor={theme.dim}
-            style={styles.searchInput}
-            returnKeyType="search"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {hubMode ? (
-            <Pressable onPress={() => fetchHub(query)} style={styles.inlineSearchBtn} accessibilityRole="button">
-              <Text style={styles.inlineSearchText}>{tx('Cari', 'Search')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <PaneSearch
+          value={query}
+          onChangeText={setQuery}
+          onSubmit={hubMode ? () => fetchHub(query) : undefined}
+          placeholder={hubMode ? tx('Cari skill di Hub lalu tekan enter…', 'Search Hub skills then press enter…') : tx('Filter skill…', 'Filter skills…')}
+          label={hubMode ? tx('Cari skill di Hub', 'Search Hub skills') : tx('Filter skill', 'Filter skills')}
+        />
       ) : null}
 
-      {error ? (
-        <View style={styles.errorBox} accessibilityRole="alert">
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      ) : null}
+      {error && !inspected ? <PaneError message={error} onRetry={refreshSection} /> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
       {loading ? (
@@ -298,7 +281,8 @@ export function CapabilitiesPane({
         <FlatList
           data={filteredSkills}
           keyExtractor={(item) => `${item.category}:${item.identifier || item.name}`}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={paneStyles.list}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
               refreshing={loading}
@@ -310,57 +294,55 @@ export function CapabilitiesPane({
             const busyKey = item.identifier || item.name;
             const isBusy = busyId === busyKey;
             return (
-              <Pressable
-                onPress={() => inspectSkill(item, hubMode)}
-                disabled={isBusy}
-                style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surfaceHover }]}
-              >
-                <View style={styles.rowBody}>
-                  <View style={styles.titleLine}>
-                    <Text style={styles.rowTitle} numberOfLines={1}>{item.name}</Text>
-                    <Text style={styles.badge}>{item.category}</Text>
+              <View style={styles.row}>
+                <Pressable
+                  onPress={() => inspectSkill(item, hubMode)}
+                  disabled={isBusy}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: isBusy, busy: isBusy }}
+                  style={({ pressed }) => [styles.skillMain, pressed && paneStyles.pressed]}
+                >
+                  <View style={styles.rowBody}>
+                    <View style={styles.titleLine}>
+                      <Text style={styles.rowTitle} numberOfLines={2}>{item.name}</Text>
+                      <Pill text={item.category} />
+                    </View>
+                    {item.description ? <Text style={styles.rowDesc} numberOfLines={2}>{item.description}</Text> : null}
                   </View>
-                  {item.description ? <Text style={styles.rowDesc} numberOfLines={2}>{item.description}</Text> : null}
-                </View>
+                  {!hubMode && !isBusy ? <Ionicons name="chevron-forward" size={17} color={theme.dim} /> : null}
+                </Pressable>
                 {isBusy ? (
                   <ActivityIndicator size="small" color={theme.accent} />
                 ) : hubMode ? (
                   <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      installSkill(item).catch(() => {});
-                    }}
-                    hitSlop={6}
+                    onPress={() => installSkill(item)}
+                    hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel={tx(`Pasang ${item.name}`, `Install ${item.name}`)}
-                    style={styles.installChipBtn}
+                    style={({ pressed }) => [styles.secondaryBtn, paneStyles.filterActive, pressed && styles.pressed]}
                   >
-                    <Text style={styles.installText}>{tx('Pasang', 'Install')}</Text>
+                    <Text style={[styles.secondaryText, paneStyles.filterTextActive]}>{tx('Pasang', 'Install')}</Text>
                   </Pressable>
-                ) : (
-                  <Ionicons name="chevron-forward" size={15} color={theme.dim} />
-                )}
-              </Pressable>
+                ) : null}
+              </View>
             );
           }}
-          ListEmptyComponent={
-            <Text style={styles.empty}>
-              {hubMode ? tx('Ketik kata kunci lalu tekan Cari.', 'Enter keywords then tap Search.') : tx('Belum ada skill ditemukan.', 'No skills found.')}
-            </Text>
-          }
+          ListEmptyComponent={error ? undefined : (
+            <Empty text={hubMode ? tx('Ketik kata kunci lalu tekan Cari.', 'Enter keywords then tap Search.') : tx('Belum ada skill ditemukan.', 'No skills found.')} />
+          )}
         />
       ) : section === 'plugins' ? (
         <FlatList
           data={plugins}
           keyExtractor={(item) => item.key}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={paneStyles.list}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => loadSection('plugins')} tintColor={theme.accent} />}
           renderItem={({ item }) => (
             <View style={styles.row}>
               <View style={styles.rowBody}>
                 <View style={styles.titleLine}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>{item.name}</Text>
-                  {item.version ? <Text style={styles.badge}>v{item.version}</Text> : null}
+                  <Text style={styles.rowTitle} numberOfLines={2}>{item.name}</Text>
+                  {item.version ? <Pill text={`v${item.version}`} /> : null}
                 </View>
                 {item.description ? <Text style={styles.rowDesc} numberOfLines={2}>{item.description}</Text> : null}
                 <Text style={styles.rowMeta}>
@@ -371,40 +353,43 @@ export function CapabilitiesPane({
               <Pressable
                 onPress={() => togglePlugin(item)}
                 disabled={busyId === item.key}
-                style={[styles.toggleBtn, item.enabled ? styles.toggleOn : styles.toggleOff]}
+                style={({ pressed }) => [styles.secondaryBtn, item.enabled && styles.toggleOn, pressed && styles.pressed]}
                 accessibilityRole="button"
+                accessibilityState={{ disabled: busyId === item.key, busy: busyId === item.key }}
+                hitSlop={4}
               >
-                <Text style={[styles.toggleText, { color: item.enabled ? theme.ok : theme.muted }]}>
+                <Text style={[styles.secondaryText, { color: item.enabled ? theme.ok : theme.muted }]}>
                   {busyId === item.key ? '…' : item.enabled ? tx('Aktif', 'Active') : tx('Nonaktif', 'Disabled')}
                 </Text>
               </Pressable>
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.empty}>{tx('Belum ada plugin terpasang.', 'No plugins installed.')}</Text>}
+          ListEmptyComponent={error ? undefined : <Empty text={tx('Belum ada plugin terpasang.', 'No plugins installed.')} />}
         />
       ) : (
         <FlatList
           data={mcpServers}
           keyExtractor={(item) => item.name}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={paneStyles.list}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => loadSection('mcp')} tintColor={theme.accent} />}
           renderItem={({ item }) => (
             <View style={styles.row}>
               <View style={styles.rowBody}>
                 <View style={styles.titleLine}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>{item.name}</Text>
-                  <Text style={styles.badge}>{item.transport}</Text>
+                  <Text style={styles.rowTitle} numberOfLines={2}>{item.name}</Text>
+                  <Pill text={item.transport} />
                 </View>
-                <Text style={styles.rowMeta} numberOfLines={1}>
+                <Text style={styles.rowMeta} numberOfLines={2}>
                   {[item.source, item.urlOrCmd].filter(Boolean).join(' · ')}
                 </Text>
               </View>
-              <Text style={[styles.badge, { color: item.enabled ? theme.ok : theme.dim, borderColor: item.enabled ? theme.ok : theme.border }]}>
-                {item.enabled ? (item.status === 'connected' ? tx('Terhubung', 'Connected') : item.status || tx('Aktif', 'Enabled')) : tx('Nonaktif', 'Disabled')}
-              </Text>
+              <Pill
+                tone={item.enabled ? (item.status === 'connected' ? 'ok' : 'accent') : 'muted'}
+                text={item.enabled ? (item.status === 'connected' ? tx('Terhubung', 'Connected') : item.status || tx('Aktif', 'Enabled')) : tx('Nonaktif', 'Disabled')}
+              />
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.empty}>{tx('Belum ada server MCP terkonfigurasi.', 'No MCP servers configured.')}</Text>}
+          ListEmptyComponent={error ? undefined : <Empty text={tx('Belum ada server MCP terkonfigurasi.', 'No MCP servers configured.')} />}
         />
       )}
 
@@ -413,28 +398,30 @@ export function CapabilitiesPane({
           <View style={styles.modal}>
             <View style={styles.modalHeader}>
               <View style={styles.modalTitleCol}>
-                <Text style={styles.modalTitle} numberOfLines={1}>{inspected?.name || tx('Detail skill', 'Skill detail')}</Text>
+                <Text style={styles.modalTitle} numberOfLines={2}>{inspected?.name || tx('Detail skill', 'Skill detail')}</Text>
                 {inspected?.source ? <Text style={styles.modalSub}>{inspected.source}</Text> : null}
               </View>
               <View style={styles.modalHeaderActions}>
                 <Pressable
                   onPress={() => setShowRawSkill((v) => !v)}
-                  style={styles.rawToggleBtn}
+                  style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.rawToggleText}>{showRawSkill ? tx('Rapi', 'Formatted') : 'Raw'}</Text>
+                  <Text style={styles.secondaryText}>{showRawSkill ? tx('Rapi', 'Formatted') : 'Raw'}</Text>
                 </Pressable>
                 {inspected?.fromHub ? (
-                  <Pressable
-                    onPress={() => inspected && installSkill(inspected.item)}
-                    disabled={busyId === (inspected?.item.identifier || inspected?.item.name)}
-                    style={styles.inlineSearchBtn}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.inlineSearchText}>{tx('Pasang', 'Install')}</Text>
-                  </Pressable>
+                  <Button
+                    label={tx('Pasang', 'Install')}
+                    onPress={() => installSkill(inspected.item)}
+                    loading={busyId === (inspected.item.identifier || inspected.item.name)}
+                  />
                 ) : null}
-                <Pressable onPress={() => setInspected(null)} accessibilityRole="button" accessibilityLabel={tx('Tutup', 'Close')} hitSlop={8}>
+                <Pressable
+                  onPress={() => setInspected(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel={tx('Tutup', 'Close')}
+                  style={({ pressed }) => [paneStyles.iconButton, pressed && paneStyles.pressed]}
+                >
                   <Ionicons name="close" size={22} color={theme.muted} />
                 </Pressable>
               </View>
@@ -442,6 +429,7 @@ export function CapabilitiesPane({
             {inspected?.description ? (
               <Text style={styles.modalDesc}>{inspected.description}</Text>
             ) : null}
+            {inspected && error ? <PaneError message={error} /> : null}
             <ScrollView style={styles.modalBody} contentContainerStyle={styles.modalBodyContent}>
               {showRawSkill ? (
                 <Text style={styles.modalCode} selectable>{inspected?.rawContent}</Text>
@@ -460,85 +448,37 @@ export function CapabilitiesPane({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
-  toolbar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8,
-  },
-  heading: { color: theme.text, fontSize: 18, fontWeight: '600' },
-  toolbarActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   secondaryBtn: {
-    paddingHorizontal: 10, minHeight: 32, borderRadius: theme.radiusSmall,
-    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
-    alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 12, paddingVertical: 6, minHeight: 48, borderRadius: theme.radiusSmall,
+    borderWidth: 1, borderColor: theme.borderStrong, backgroundColor: theme.surface,
+    alignItems: 'center', justifyContent: 'center', flexShrink: 1,
   },
-  secondaryActive: { borderColor: theme.accent, backgroundColor: theme.accentSoft },
-  secondaryText: { color: theme.text, fontSize: 12, fontWeight: '600' },
-  iconBtn: {
-    width: 34, height: 34, borderRadius: theme.radiusSmall, borderWidth: 1,
-    borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', justifyContent: 'center',
-  },
-  segmentRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, marginBottom: 10 },
-  segmentBtn: {
-    paddingHorizontal: 14, paddingVertical: 7, borderRadius: theme.radiusSmall,
-    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
-  },
-  segmentBtnActive: { borderColor: theme.accent, backgroundColor: theme.accentSoft },
-  segmentText: { color: theme.muted, fontSize: 13, fontWeight: '500' },
-  segmentTextActive: { color: theme.accent, fontWeight: '600' },
-  searchRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8,
-    borderWidth: 1, borderColor: theme.border, borderRadius: theme.radiusSmall,
-    backgroundColor: theme.surface, paddingHorizontal: 10, minHeight: 38,
-  },
-  searchInput: { flex: 1, color: theme.text, fontSize: 13, paddingVertical: 8 },
-  inlineSearchBtn: {
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: theme.accent,
-  },
-  inlineSearchText: { color: theme.bg, fontSize: 12, fontWeight: '700' },
-  errorBox: { marginHorizontal: 16, marginBottom: 8, padding: 10, borderWidth: 1, borderColor: theme.danger, borderRadius: theme.radiusSmall },
-  errorText: { color: theme.danger, fontSize: 12 },
-  notice: { color: theme.ok, fontSize: 11, marginHorizontal: 16, marginBottom: 8 },
-  list: { paddingHorizontal: 14, paddingBottom: 24 },
+  secondaryText: { color: theme.text, fontSize: 13, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  pressed: { opacity: 0.76 },
+  notice: { color: theme.ok, fontSize: 13, marginHorizontal: 16, marginBottom: 8 },
   row: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border,
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 4,
+    borderBottomWidth: 1, borderBottomColor: theme.border,
+  },
+  skillMain: {
+    flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8,
+    minHeight: 48, borderRadius: theme.radiusSmall,
   },
   rowBody: { flex: 1, minWidth: 0, gap: 3 },
-  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rowTitle: { color: theme.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
-  badge: {
-    color: theme.muted, fontSize: 11, borderWidth: 1, borderColor: theme.border,
-    borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1,
-  },
-  rowDesc: { color: theme.muted, fontSize: 12, lineHeight: 17 },
-  rowMeta: { color: theme.dim, fontSize: 11 },
-  rowError: { color: theme.danger, fontSize: 11 },
-  installChipBtn: {
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: theme.radiusSmall,
-    borderWidth: 1, borderColor: theme.accent, backgroundColor: theme.accentSoft,
-  },
-  installText: { color: theme.accent, fontSize: 12, fontWeight: '600' },
-  toggleBtn: {
-    paddingHorizontal: 10, paddingVertical: 6, borderRadius: theme.radiusSmall,
-    borderWidth: 1, minWidth: 74, alignItems: 'center',
-  },
-  toggleOn: { borderColor: theme.ok, backgroundColor: theme.surface },
-  toggleOff: { borderColor: theme.border, backgroundColor: theme.surfaceAlt },
-  toggleText: { fontSize: 12, fontWeight: '600' },
-  empty: { color: theme.muted, fontSize: 13, textAlign: 'center', paddingVertical: 32 },
+  titleLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 },
+  rowTitle: { color: theme.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
+  rowDesc: { color: theme.muted, fontSize: 13 },
+  rowMeta: { color: theme.dim, fontSize: 12 },
+  rowError: { color: theme.dangerText, fontSize: 12, backgroundColor: theme.dangerSoft, borderRadius: theme.radiusSmall, padding: 8 },
+  toggleOn: { borderColor: '#325640', backgroundColor: theme.okSoft },
   modalRoot: { flex: 1, backgroundColor: theme.bg },
   modal: { flex: 1, backgroundColor: theme.bg, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 10 },
-  modalTitleCol: { flex: 1, minWidth: 0 },
+  modalHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 },
+  modalTitleCol: { flex: 1, minWidth: 110 },
   modalTitle: { color: theme.text, fontSize: 17, fontWeight: '600' },
   modalSub: { color: theme.dim, fontSize: 11, marginTop: 2 },
-  modalHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rawToggleBtn: {
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6,
-    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
-  },
-  rawToggleText: { color: theme.muted, fontSize: 11, fontWeight: '600' },
-  modalDesc: { color: theme.muted, fontSize: 12, lineHeight: 17, marginBottom: 10 },
+  modalHeaderActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  modalDesc: { color: theme.muted, fontSize: 13, marginBottom: 10 },
   modalBody: { flex: 1, backgroundColor: theme.surface, borderRadius: theme.radiusSmall, borderWidth: 1, borderColor: theme.border },
   modalBodyContent: { padding: 12, paddingBottom: 24 },
   modalCode: { color: theme.text, fontSize: 12, lineHeight: 18, fontFamily: theme.mono },

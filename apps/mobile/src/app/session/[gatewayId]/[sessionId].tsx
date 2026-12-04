@@ -2,22 +2,31 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, AppState, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Composer } from '../../../components/Composer';
+import { useHermesNotifications } from '../../../components/HermesNotificationProvider';
 import { HermesThinkingIndicator } from '../../../components/HermesThinkingIndicator';
+import { PromptSheetCard } from '../../../components/PromptSheetCard';
 import { TranscriptMessage } from '../../../components/TranscriptMessage';
 import { TranscriptToolGroup } from '../../../components/TranscriptToolGroup';
 import { sanitizeTerminalText } from '../../../components/transcript/ansi';
 import { groupTranscriptItems, type DisplayTranscriptEntry } from '../../../components/transcript/grouping';
 import { normalizeHistoryRows, toolMetaFromEvent } from '../../../components/transcript/normalize';
 import { HermesStatusBar } from '../../../components/hermes';
-import { Button, Card } from '../../../components/ui';
+import { Button } from '../../../components/ui';
 import { composePromptText, submitAttachments, type UploadedAttachment } from '../../../lib/hermes/attachments';
 import { useGateways } from '../../../lib/hermes/context';
 import { getToken } from '../../../lib/hermes/gateways';
 import type { MediaConnectionInfo } from '../../../lib/hermes/media';
+import {
+  promptFromCanonicalEvent,
+  promptFromServerRequest,
+  promptsFromResumeSnapshot,
+  submitPromptAnswer,
+  type PromptSubmission,
+} from '../../../lib/hermes/prompts';
 import { newId, type RpcFrame, RpcSocket } from '../../../lib/hermes/rpc';
 import type { ReasoningEffort } from '../../../lib/hermes/sessionModel';
 import {
@@ -36,73 +45,35 @@ import { theme } from '../../../theme';
 
 type SessionMenuMode = 'actions' | 'rename' | 'confirmReset' | 'confirmDelete';
 
-function normalizeChoices(raw: unknown, fallback: string[]): string[] {
-  if (!Array.isArray(raw) || raw.length === 0) return fallback;
-  const parsed = raw
-    .map((choice: any) => (typeof choice === 'string' ? choice : String(choice?.choice ?? choice?.label ?? '')))
-    .filter(Boolean);
-  return parsed.length ? parsed : fallback;
-}
-
 function upsertPending(list: PendingPrompt[], item: PendingPrompt): PendingPrompt[] {
-  const index = list.findIndex((p) => p.key === item.key || (item.promptId && p.promptId === item.promptId));
+  const itemFrame = item.frameId !== undefined ? String(item.frameId) : undefined;
+  const index = list.findIndex((p) => {
+    const pFrame = p.frameId !== undefined ? String(p.frameId) : undefined;
+    return p.key === item.key
+      || (item.promptId !== undefined && (p.promptId === item.promptId || pFrame === item.promptId))
+      || (itemFrame !== undefined && (pFrame === itemFrame || p.promptId === itemFrame));
+  });
   if (index < 0) return [...list, item];
-  const copy = [...list];
-  copy[index] = item;
-  return copy;
-}
-
-function formatDescription(parts: unknown[], fallback: string): string {
-  const text = parts
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .join('\n');
-  return sanitizeTerminalText(text) || fallback;
-}
-
-function pendingFromRequest(
-  method: string,
-  id: number | string,
-  payload: any,
-  targetSid: string,
-): PendingPrompt | null {
-  const base: PendingPrompt = {
-    key: `req-${String(id)}`,
-    kind: 'approval',
-    sessionId: targetSid,
-    frameId: id,
-    description: 'Izin diperlukan',
-    choices: [],
+  const existing = list[index];
+  const keepExistingQuestions = (existing.questions?.length ?? 0) > (item.questions?.length ?? 0);
+  const merged: PendingPrompt = {
+    ...existing,
+    ...item,
+    key: existing.frameId !== undefined && item.frameId === undefined ? existing.key : item.key,
+    frameId: item.frameId ?? existing.frameId,
+    fromOpenRequest: item.frameId !== undefined ? item.fromOpenRequest : existing.fromOpenRequest,
+    promptId: item.promptId ?? existing.promptId,
+    executionGeneration: item.executionGeneration ?? existing.executionGeneration,
+    questions: keepExistingQuestions ? existing.questions : (item.questions ?? existing.questions),
+    questionIds: keepExistingQuestions ? existing.questionIds : (item.questionIds ?? existing.questionIds),
+    choices: keepExistingQuestions ? existing.choices : (item.choices.length > 0 ? item.choices : existing.choices),
+    answers: (existing.answers || item.answers)
+      ? { ...(existing.answers ?? {}), ...(item.answers ?? {}) }
+      : undefined,
   };
-  if (method === 'approval') {
-    return {
-      ...base,
-      kind: 'approval',
-      promptId: payload?.request_id,
-      description: formatDescription([payload?.description, payload?.command, payload?.path, payload?.host], 'Izin diperlukan'),
-      choices: normalizeChoices(payload?.choices, ['once', 'session', 'always', 'deny']),
-    };
-  }
-  if (method === 'clarify') {
-    const questions = Array.isArray(payload?.questions) ? payload.questions : [];
-    return {
-      ...base,
-      kind: 'clarify',
-      questionIds: questions.map((q: any) => String(q?.qid)),
-      description: sanitizeTerminalText(questions.map((q: any) => q?.question).filter(Boolean).join('\n')) || 'Klarifikasi diperlukan',
-      choices: questions.length === 1 && Array.isArray(questions[0]?.choices)
-        ? questions[0].choices.map(String) : [],
-    };
-  }
-  if (method === 'sudo' || method === 'secret') {
-    return {
-      ...base,
-      kind: method,
-      description: method === 'sudo'
-        ? `Password sudo: ${payload?.command || 'terminal'}`
-        : `${payload?.prompt || 'Input secret'} (${payload?.env_var || 'SECRET'})`,
-    };
-  }
-  return null;
+  const copy = [...list];
+  copy[index] = merged;
+  return copy;
 }
 
 function parseReasoning(value: unknown): ReasoningEffort | null {
@@ -115,7 +86,16 @@ export default function ChatScreen() {
   const sid = useMemo(() => decodeURIComponent(String(sessionId || '')), [sessionId]);
   const insets = useSafeAreaInsets();
   const { keyboardVisible, keyboardHeight } = useKeyboardInset();
-  const { connect, getConnection, gateways } = useGateways();
+  const {
+    connect,
+    ensureConnected,
+    getConnection,
+    gateways,
+    connectionStates,
+    socketEpoch,
+    ready,
+  } = useGateways();
+  const { setFocusedSession } = useHermesNotifications();
   const gateway = gateways.find((g) => g.id === gatewayId);
   const gwBaseUrl = gateway?.baseUrl;
   const gwAuthMode = gateway?.authMode;
@@ -147,9 +127,12 @@ export default function ChatScreen() {
   useEffect(() => { langRef.current = lang; }, [lang]);
 
   const [rpc, setRpc] = useState<RpcSocket | null>(null);
+  const rpcRef = useRef<RpcSocket | null>(null);
+  const resumeInflightRef = useRef<Promise<RpcSocket | null> | null>(null);
+  useEffect(() => { rpcRef.current = rpc; }, [rpc]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<PendingPrompt[]>([]);
-  const [promptInput, setPromptInput] = useState<Record<string, string>>({});
+  const [submittingPromptKeys, setSubmittingPromptKeys] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [busyStartedAt, setBusyStartedAt] = useState<number | undefined>();
   const [thinkingPhase, setThinkingPhase] = useState('');
@@ -190,20 +173,6 @@ export default function ChatScreen() {
   const jumpingRef = useRef(false);
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messagesLenRef = useRef(0);
-
-  const choiceLabels: Record<string, string> = {
-    once: tx('Sekali', 'Once'),
-    session: tx('Sesi ini', 'This session'),
-    always: tx('Selalu', 'Always'),
-    deny: tx('Tolak', 'Deny'),
-  };
-
-  const promptTitles: Record<PendingPrompt['kind'], string> = {
-    approval: tx('Butuh keputusan', 'Approval needed'),
-    clarify: tx('Klarifikasi', 'Clarification'),
-    sudo: tx('Password sudo', 'Sudo password'),
-    secret: tx('Nilai rahasia', 'Secret value'),
-  };
 
   const syncScrollMetrics = useCallback((countOverride?: number) => {
     const count = countOverride ?? messagesLenRef.current;
@@ -623,33 +592,22 @@ export default function ChatScreen() {
             appendActivity({ kind: 'notice', tone: 'info', title: 'Info', detail: note }, note);
           }
         }
-      } else if (type === 'approval.request') {
-        const promptId = String(payload.prompt_id || payload.request_id || '');
-        const item: PendingPrompt = {
-          key: promptId || newId(),
-          kind: 'approval',
-          sessionId: targetSid,
-          promptId: promptId || undefined,
-          executionGeneration: typeof gen === 'number' ? gen : generationRef.current,
-          description: formatDescription([payload.description, payload.command, payload.path, payload.host], en ? 'Permission required' : 'Izin diperlukan'),
-          choices: normalizeChoices(payload.choices, ['once', 'session', 'always', 'deny']),
-        };
-        setPending((current) => upsertPending(current, item));
-      } else if (type === 'clarify.request') {
-        const promptId = String(payload.prompt_id || '');
-        const item: PendingPrompt = {
-          key: promptId || newId(),
-          kind: 'clarify',
-          sessionId: targetSid,
-          promptId: promptId || undefined,
-          executionGeneration: typeof gen === 'number' ? gen : generationRef.current,
-          description: sanitizeTerminalText(String(payload.question || '')) || (en ? 'Hermes needs clarification' : 'Hermes membutuhkan klarifikasi'),
-          choices: normalizeChoices(payload.choices, []),
-        };
-        setPending((current) => upsertPending(current, item));
+      } else if (type === 'approval.request' || type === 'clarify.request') {
+        const item = promptFromCanonicalEvent(type, payload, targetSid, generationRef.current, langRef.current);
+        if (item) {
+          setPending((current) => upsertPending(current, item));
+          setThinkingPhase(
+            item.kind === 'clarify'
+              ? (en ? 'Waiting for your input…' : 'Menunggu jawaban kamu…')
+              : (en ? 'Waiting for approval…' : 'Menunggu persetujuan…'),
+          );
+          scrollOrFlag();
+        }
       } else if (type === 'approval.settled' || type === 'clarify.settled') {
-        const promptId = payload.prompt_id;
-        if (promptId) setPending((current) => current.filter((p) => p.promptId !== promptId));
+        const promptId = payload.prompt_id ? String(payload.prompt_id) : '';
+        if (promptId) {
+          setPending((current) => current.filter((p) => p.promptId !== promptId && String(p.frameId) !== promptId));
+        }
       } else if (type === 'approval.cancelled') {
         const ids: string[] = Array.isArray(payload.request_ids) ? payload.request_ids.map(String) : [];
         if (ids.length > 0) {
@@ -667,8 +625,18 @@ export default function ChatScreen() {
     if (frame.method && frame.id !== undefined) {
       const payload = frame.params || {};
       if (payload.session_id && payload.session_id !== targetSid) return;
-      const item = pendingFromRequest(frame.method, frame.id, payload, targetSid);
-      if (item) setPending((current) => upsertPending(current, item));
+      const item = promptFromServerRequest(frame.method, frame.id, payload, targetSid, langRef.current);
+      if (item) {
+        setPending((current) => upsertPending(current, item));
+        setThinkingPhase(
+          item.kind === 'clarify'
+            ? (en ? 'Waiting for your input…' : 'Menunggu jawaban kamu…')
+            : item.kind === 'approval'
+              ? (en ? 'Waiting for approval…' : 'Menunggu persetujuan…')
+              : (en ? 'Waiting for response…' : 'Menunggu input…'),
+        );
+        scrollOrFlag();
+      }
     }
   }, [adoptGeneration, adoptRevision, clearTurnProgress, startTurnProgress]);
 
@@ -729,30 +697,15 @@ export default function ChatScreen() {
       }
       setStatus(running ? (en ? 'Hermes is running…' : 'Hermes sedang berjalan…') : '');
 
-      const hydratedPrompts: PendingPrompt[] = (Array.isArray(snapshot?.prompts) ? snapshot.prompts : []).map((p: any) => {
-        const kind = p?.kind === 'clarify' ? 'clarify' : 'approval';
-        return {
-          key: String(p?.prompt_id || newId()),
-          kind,
-          sessionId: sid,
-          promptId: p?.prompt_id ? String(p.prompt_id) : undefined,
-          executionGeneration: typeof p?.execution_generation === 'number' ? p.execution_generation : generationRef.current,
-          description: kind === 'clarify'
-            ? sanitizeTerminalText(String(p?.question || '')) || (en ? 'Hermes needs clarification' : 'Hermes membutuhkan klarifikasi')
-            : formatDescription([p?.description, p?.command], en ? 'Permission required' : 'Izin diperlukan'),
-          choices: normalizeChoices(p?.choices, kind === 'approval' ? ['once', 'session', 'always', 'deny'] : []),
-        };
-      });
-      const hydratedRequests = (Array.isArray(snapshot?.open_requests) ? snapshot.open_requests : [])
-        .map((entry: any) => pendingFromRequest(
-          String(entry?.method || ''),
-          String(entry?.id || newId()),
-          entry?.params || {},
-          sid,
-        ))
-        .filter((item: PendingPrompt | null): item is PendingPrompt => item !== null)
-        .filter((item: PendingPrompt) => !hydratedPrompts.some((p) => p.key === item.key));
-      setPending([...hydratedPrompts, ...hydratedRequests]);
+      const hydrated = promptsFromResumeSnapshot(snapshot, sid, generationRef.current, langRef.current);
+      setPending(hydrated);
+      if (hydrated.length > 0 && running) {
+        setThinkingPhase(
+          hydrated[0].kind === 'clarify'
+            ? (en ? 'Waiting for your input…' : 'Menunggu jawaban kamu…')
+            : (en ? 'Waiting for approval…' : 'Menunggu persetujuan…'),
+        );
+      }
 
       requestAnimationFrame(() => scrollToBottom(false));
       return socket;
@@ -766,16 +719,58 @@ export default function ChatScreen() {
     }
   }, [gatewayId, sid, connect, getConnection, handleFrame, adoptGeneration, adoptRevision, scrollToBottom, startTurnProgress, clearTurnProgress]);
 
+  const resumeSessionSafe = useCallback((): Promise<RpcSocket | null> => {
+    if (resumeInflightRef.current) return resumeInflightRef.current;
+    const task = connectAndResume().finally(() => {
+      if (resumeInflightRef.current === task) resumeInflightRef.current = null;
+    });
+    resumeInflightRef.current = task;
+    return task;
+  }, [connectAndResume]);
+
+  useEffect(() => {
+    if (!gatewayId || !sid) return;
+    setFocusedSession(gatewayId, sid);
+    return () => setFocusedSession(null, null);
+  }, [gatewayId, sid, setFocusedSession]);
+
   useEffect(() => {
     disposedRef.current = false;
-    const timer = setTimeout(() => { connectAndResume().catch(() => {}); }, 0);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    if (ready) {
+      timer = setTimeout(() => { void resumeSessionSafe(); }, 0);
+    }
     return () => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       disposedRef.current = true;
       cleanupRef.current?.();
       cleanupRef.current = null;
     };
-  }, [connectAndResume]);
+  }, [ready, resumeSessionSafe]);
+
+  useEffect(() => {
+    if (!ready || !gatewayId) return;
+    const liveConn = getConnection(gatewayId);
+    if (liveConn?.isOpen && rpcRef.current !== liveConn) {
+      void resumeSessionSafe();
+    }
+  }, [ready, gatewayId, socketEpoch, getConnection, resumeSessionSafe]);
+
+  useEffect(() => {
+    if (!ready || !gatewayId) return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' || disposedRef.current) return;
+      ensureConnected(gatewayId)
+        .then((sock) => {
+          if (disposedRef.current) return;
+          if (!rpcRef.current?.isOpen || (sock && rpcRef.current !== sock)) {
+            void resumeSessionSafe();
+          }
+        })
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, [ready, gatewayId, ensureConnected, resumeSessionSafe]);
 
   const send = async (value: string, attachments: UploadedAttachment[]) => {
     const activeRpc = rpc?.isOpen ? rpc : await connectAndResume();
@@ -921,54 +916,36 @@ export default function ChatScreen() {
     }
   };
 
-  const answer = async (item: PendingPrompt, value: string) => {
-    if (!rpc?.isOpen) {
-      setStatus(tx('Koneksi terputus — sambung ulang sebelum menjawab', 'Connection lost — reconnect before replying'));
+  const answer = async (item: PendingPrompt, submission: PromptSubmission, qid?: string) => {
+    const activeRpc = rpcRef.current?.isOpen ? rpcRef.current : await resumeSessionSafe();
+    if (!activeRpc?.isOpen) {
+      setStatus(tx('Koneksi terputus — mencoba menyambung ulang…', 'Connection lost — attempting reconnect…'));
       return;
     }
+    setSubmittingPromptKeys((cur) => ({ ...cur, [item.key]: true }));
     try {
-      if (item.frameId !== undefined) {
-        if (item.kind === 'approval') {
-          rpc.respond(item.frameId, { choice: value });
-        } else if (item.kind === 'clarify') {
-          if (value === '__cancel__') {
-            rpc.respond(item.frameId, { outcome: 'cancelled' });
-          } else {
-            const qids = item.questionIds?.length ? item.questionIds : ['q1'];
-            const answers = Object.fromEntries(qids.map((qid) => [qid, value]));
-            rpc.respond(item.frameId, { answers, outcome: 'submitted' });
-          }
-        } else {
-          rpc.respond(item.frameId, { value });
-        }
-      } else {
-        const execution_generation = item.executionGeneration ?? generationRef.current;
-        const profileParam = profileRef.current ? { profile: profileRef.current } : {};
-        if (item.kind === 'clarify') {
-          await rpc.request('clarify.respond', {
-            session_id: item.sessionId,
-            execution_generation,
-            prompt_id: item.promptId,
-            answer: value,
-            ...profileParam,
-          });
-        } else {
-          await rpc.request('approval.respond', {
-            session_id: item.sessionId,
-            execution_generation,
-            prompt_id: item.promptId,
-            choice: value,
-            ...profileParam,
-          });
-        }
-      }
-      setPending((current) => current.filter((p) => p.key !== item.key));
-      setPromptInput((current) => {
-        const { [item.key]: _removed, ...rest } = current;
-        return rest;
+      const result = await submitPromptAnswer(activeRpc, item, submission, {
+        qid,
+        profile: profileRef.current,
+        onAdoptGeneration: (g) => adoptGeneration(g, true),
       });
+      if (result.resolved) {
+        setPending((current) => current.filter((p) => p.key !== item.key));
+        if (busy) {
+          setThinkingPhase(tx('Melanjutkan proses…', 'Continuing…'));
+        }
+      } else if (result.lockedAnswers) {
+        setPending((current) =>
+          current.map((p) => (p.key === item.key ? { ...p, answers: result.lockedAnswers } : p)),
+        );
+      }
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmittingPromptKeys((cur) => {
+        const { [item.key]: _done, ...rest } = cur;
+        return rest;
+      });
     }
   };
 
@@ -1001,6 +978,19 @@ export default function ChatScreen() {
       <Stack.Screen
         options={{
           title: title || 'Chat',
+          headerLeft: !router.canGoBack()
+            ? () => (
+                <Pressable
+                  onPress={() => router.replace('/workspace')}
+                  accessibilityRole="button"
+                  accessibilityLabel={tx('Kembali ke workspace', 'Back to workspace')}
+                  hitSlop={8}
+                  style={styles.headerBtn}
+                >
+                  <Ionicons name="arrow-back" size={22} color={theme.text} />
+                </Pressable>
+              )
+            : undefined,
           headerRight: () => (
             <Pressable
               onPress={() => {
@@ -1021,11 +1011,20 @@ export default function ChatScreen() {
       />
 
       <KeyboardShiftView style={styles.keyboard}>
-        {!rpc && !reconnecting ? (
-          <View style={styles.reconnectBar}>
-            <Text style={styles.reconnectText}>{tx('Terputus dari gateway', 'Disconnected from gateway')}</Text>
-            <Button label={tx('Sambung ulang', 'Reconnect')} onPress={() => connectAndResume()} compact />
-          </View>
+        {!rpc ? (
+          reconnecting || (gatewayId && (connectionStates[gatewayId] === 'reconnecting' || connectionStates[gatewayId] === 'connecting')) ? (
+            <View style={styles.reconnectingBar} testID="session-reconnecting-bar">
+              <ActivityIndicator size="small" color={theme.accent} />
+              <Text style={styles.reconnectingText}>
+                {tx('Menyambung ulang otomatis…', 'Reconnecting automatically…')}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.reconnectBar}>
+              <Text style={styles.reconnectText}>{tx('Terputus dari gateway', 'Disconnected from gateway')}</Text>
+              <Button label={tx('Sambung ulang', 'Reconnect')} onPress={() => resumeSessionSafe()} compact />
+            </View>
+          )
         ) : null}
 
         <View style={styles.listArea}>
@@ -1121,7 +1120,13 @@ export default function ChatScreen() {
                   ) : null}
                   {busy && !activelyStreamingProse ? (
                     <HermesThinkingIndicator
-                      phaseLabel={thinkingPhase || tx('Sedang berpikir…', 'Thinking…')}
+                      phaseLabel={
+                        pending.length > 0
+                          ? (pending[0].kind === 'clarify'
+                              ? tx('Menunggu jawaban kamu…', 'Waiting for your input…')
+                              : tx('Menunggu persetujuan…', 'Waiting for approval…'))
+                          : (thinkingPhase || tx('Sedang berpikir…', 'Thinking…'))
+                      }
                       detailText={thinkingDetail}
                       reasoningText={liveReasoning}
                       startedAt={busyStartedAt}
@@ -1170,58 +1175,18 @@ export default function ChatScreen() {
           ) : null}
         </View>
 
-        {pending.map((item) => {
-          const typedValue = promptInput[item.key] ?? '';
-          const needsTextInput = item.kind !== 'approval' || item.choices.length === 0;
-          return (
-            <Card key={item.key} style={styles.approval}>
-              <Text style={styles.approvalTitle}>{promptTitles[item.kind]}</Text>
-              <Text style={styles.approvalText} numberOfLines={5}>{item.description}</Text>
-
-              {item.choices.length > 0 ? (
-                <View style={styles.choices}>
-                  {item.choices.map((value) => (
-                    <Button
-                      key={value}
-                      label={choiceLabels[value] || value}
-                      onPress={() => answer(item, value)}
-                      tone={value === 'deny' ? 'danger' : 'ghost'}
-                      compact
-                    />
-                  ))}
-                </View>
-              ) : null}
-
-              {needsTextInput ? (
-                <View style={styles.promptReply}>
-                  <TextInput
-                    value={typedValue}
-                    onChangeText={(val) => setPromptInput((cur) => ({ ...cur, [item.key]: val }))}
-                    placeholder={item.kind === 'clarify' ? tx('Tulis jawaban…', 'Write answer…') : tx('Masukkan nilai…', 'Enter value…')}
-                    placeholderTextColor={theme.muted}
-                    secureTextEntry={item.kind === 'sudo' || item.kind === 'secret'}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={styles.promptInput}
-                  />
-                  <View style={styles.choices}>
-                    <Button label={tx('Kirim jawaban', 'Submit answer')} onPress={() => answer(item, typedValue)} compact />
-                    <Button
-                      label={tx('Lewati / Batal', 'Skip / Cancel')}
-                      tone="ghost"
-                      onPress={() => answer(item, item.kind === 'clarify' && item.frameId !== undefined ? '__cancel__' : '')}
-                      compact
-                    />
-                  </View>
-                </View>
-              ) : null}
-            </Card>
-          );
-        })}
+        {pending.map((item) => (
+          <PromptSheetCard
+            key={item.key}
+            prompt={item}
+            submitting={Boolean(submittingPromptKeys[item.key])}
+            onSubmit={(submission, qid) => answer(item, submission, qid)}
+          />
+        ))}
 
         <Composer
           rpc={rpc}
-          ensureRpc={connectAndResume}
+          ensureRpc={resumeSessionSafe}
           gateway={gateway}
           sessionId={sid}
           revision={revision}
@@ -1436,7 +1401,19 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
   keyboard: { flex: 1 },
   listArea: { flex: 1, position: 'relative' },
-  headerBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  headerBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  reconnectingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: theme.accentSoft,
+    borderBottomWidth: 1,
+    borderColor: '#3A5B91',
+  },
+  reconnectingText: { color: theme.accentText, fontSize: 12, fontWeight: '600' },
   reconnectBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1447,7 +1424,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: theme.border,
   },
-  reconnectText: { color: theme.danger, fontSize: 12, fontWeight: '700' },
+  reconnectText: { color: theme.dangerText, fontSize: 12, fontWeight: '700' },
   list: { padding: 14, paddingBottom: 24 },
   listEmpty: { flexGrow: 1 },
   scrollBottomWrap: {
@@ -1510,21 +1487,6 @@ const styles = StyleSheet.create({
   emptyChatTitle: { color: theme.text, fontSize: 15, fontWeight: '600', textAlign: 'center' },
   emptyChatSub: { color: theme.dim, fontSize: 12, textAlign: 'center', lineHeight: 18 },
   transcript: { marginBottom: 12 },
-  approval: { borderColor: theme.accent, marginHorizontal: 14, marginBottom: 8 },
-  approvalTitle: { color: theme.accent, fontWeight: '800', fontSize: 13 },
-  approvalText: { color: theme.text, fontSize: 12, marginTop: 6, lineHeight: 18 },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
-  promptReply: { marginTop: 10 },
-  promptInput: {
-    backgroundColor: theme.surfaceAlt,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 10,
-    color: theme.text,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-  },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: theme.panel, borderTopLeftRadius: 16, borderTopRightRadius: 16,

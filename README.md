@@ -21,7 +21,9 @@
 - **Zero-Clone Plugin & Prebuilt APK**: Install the prebuilt Android `.apk` from [GitHub Releases](https://github.com/rakasyau/hermes-remote/releases/latest) and install the standalone **Hermes Remote** plugin with a single `hermes plugins install` command — no repo clone or manual `npm install` needed.
 - **In-App Update Notifications & One-Tap Install**: Automatically checks [GitHub Releases](https://github.com/rakasyau/hermes-remote/releases/latest) on launch (and on demand via **Check update**), shows release notes, streams the new `.apk` with live progress, and launches Android's package installer automatically.
 - **One-Time Permanent Pairing**: Connect once via **QR Code**, **8-character LAN / USB code**, **15/18-character cross-network code**, or `hermesremote://pair?...` deep link. Credentials persist across PC and phone restarts (`remote-bridge.json` + `SecureStore`).
-- **Multi-Network Failover & Auto-Rediscovery**: Automatically probes and switches between `Wi-Fi LAN`, `Tailscale IP / MagicDNS`, `Public Tunnel`, and USB (`adb reverse`), with `hostId` subnet rediscovery if your PC's DHCP IP changes after a reboot.
+- **Multi-Network Failover & Auto-Reconnect**: Automatically probes and switches between `Wi-Fi LAN`, `Tailscale IP / MagicDNS`, `Public Tunnel`, and USB (`adb reverse`), automatically reconnects on app open and foreground resume with exponential backoff, and uses `hostId` subnet rediscovery if your PC's DHCP IP changes after a reboot.
+- **Native Android Notifications & Deep Links**: Sends local Android notifications when a background run finishes (`process_done`) or when Hermes needs user input (`input_needed`), opening directly into the target session via `hermesremote://session/...`.
+- **Interactive Hermes Prompts While Working**: Displays and submits single-select, multi-select, sequential `clarify` questions, custom answers, `approval`, and secret/vault prompts directly in the session view.
 - **Full Hermes Workspace Parity**:
   - **Sessions**: Search, filter (`All` / `Active` / `Pinned` / `Archived`), pin, archive, rename, branch, move workspace folder, compress/reset, and delete sessions.
   - **Projects**: Browse project trees, browse host folders/drives remotely, create/delete projects, and launch project-scoped or general sessions.
@@ -37,7 +39,7 @@
 
 ### 1. Install the Android App
 
-1. Download **`Hermes-Remote-v0.3.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
+1. Download **`Hermes-Remote-v0.4.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
 2. When a newer release is published in the future, Hermes Remote notifies you inside the app — tap **Update now** (**Update sekarang**) to download and install automatically.
 
 ### 2. Install & Pair the Standalone Plugin on Your Computer
@@ -181,7 +183,7 @@ npm run smoke:bridge
 **Hermes Remote** adalah aplikasi mobile pendamping (**Android**) dan plugin standalone untuk mengontrol **Hermes Desktop & Gateway** dari HP Anda dengan **pairing sekali selamanya**, pratinjau gambar inline & *lightbox*, tombol cepat **Ke bawah / Pesan baru** pada setiap sesi, serta **notifikasi & instalasi pembaruan otomatis** langsung dari dalam aplikasi.
 
 ### Cara Pakai (Tanpa Clone Repo & Tanpa Build Manual)
-1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.3.0.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya. App ini juga kini menampilkan status berpikir/menalar Hermes secara live, dropdown ringkas untuk eksekusi tool beruntun, kartu ringkas aktivitas skill/evaluasi, perbaikan klik Skills, dan kompatibilitas Hermes v0.23.0+.
+1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.4.0.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya. App ini juga kini mendukung *auto-reconnect* saat dibuka/resume, notifikasi Android native saat proses selesai atau butuh input, kartu pilihan interaktif (`clarify`/`approval`) saat Hermes bekerja, serta perapian UI/UX menyeluruh.
 2. **Pasang Plugin di Komputer (1 Langkah)**:
    ```bash
    hermes plugins install rakasyau/hermes-remote/plugins/hermes-remote --enable

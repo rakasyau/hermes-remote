@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import GatewaysScreen from './hosts';
 import { AutomationsPane } from '../components/AutomationsPane';
 import { CapabilitiesPane } from '../components/CapabilitiesPane';
+import { useHermesNotifications } from '../components/HermesNotificationProvider';
 import { ProjectWorkspace } from '../components/ProjectWorkspace';
 import { SessionsPane } from '../components/SessionsPane';
 import { Button } from '../components/ui';
@@ -29,12 +30,16 @@ export default function WorkspaceScreen() {
     gateways,
     activeGateway,
     statuses,
+    connectionStates,
+    socketEpoch,
     ready,
     connect,
+    ensureConnected,
     getConnection,
     selectGateway,
     setGatewayProfile,
   } = useGateways();
+  const { activeAlert, dismissAlert } = useHermesNotifications();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<WorkspaceTab>('sessions');
@@ -44,8 +49,16 @@ export default function WorkspaceScreen() {
   const [profilesLoading, setProfilesLoading] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const [quickError, setQuickError] = useState('');
+  const [connectedRefreshKey, setConnectedRefreshKey] = useState(0);
 
   const gateway = activeGateway;
+  const activeGatewayId = gateway?.id;
+  const activeConnState = activeGatewayId ? connectionStates[activeGatewayId] : undefined;
+  useEffect(() => {
+    if (activeConnState !== 'connected') return;
+    const t = setTimeout(() => setConnectedRefreshKey((n) => n + 1), 0);
+    return () => clearTimeout(t);
+  }, [activeConnState, socketEpoch]);
   const isTablet = width >= 768;
   const wideProjects = width >= 980;
 
@@ -132,55 +145,124 @@ export default function WorkspaceScreen() {
   }
 
   const hostStatus = statuses[gateway.id];
-  const dotColor = hostStatus?.state === 'online'
-    ? theme.ok
-    : hostStatus?.state === 'hermes_stopped'
-      ? theme.warn
-      : hostStatus?.state === 'offline'
-        ? theme.danger
-        : theme.muted;
+  const connState = connectionStates[gateway.id];
+  const isConnecting = connState === 'connecting' || connState === 'reconnecting';
+  const dotColor = isConnecting
+    ? theme.accent
+    : connState === 'connected' || hostStatus?.state === 'online'
+      ? theme.ok
+      : hostStatus?.state === 'hermes_stopped'
+        ? theme.warn
+        : hostStatus?.state === 'offline' || connState === 'offline'
+          ? theme.danger
+          : theme.muted;
+
+  const connTag = connState === 'reconnecting'
+    ? tx('Menyambung ulang…', 'Reconnecting…')
+    : connState === 'connecting'
+      ? tx('Menyambung…', 'Connecting…')
+      : connState === 'offline' && hostStatus?.state !== 'online'
+        ? tx('Terputus', 'Offline')
+        : null;
 
   return (
     <SafeAreaView style={styles.screen} edges={['left', 'right']}>
       <View style={[styles.header, { paddingTop: Math.max(10, insets.top + 6) }]}>
-        <View style={styles.headerLeft}>
+        <View style={styles.headerTopRow}>
           <Text style={styles.brand}>Hermes</Text>
+          <View style={styles.headerRight}>
+            <LanguageSwitch />
+            <Pressable
+              onPress={quickNewSession}
+              disabled={creatingSession}
+              hitSlop={4}
+              style={({ pressed }) => [styles.quickSessionBtn, pressed && { opacity: 0.82 }]}
+              accessibilityRole="button"
+              accessibilityLabel={tx('Mulai sesi cepat', 'Quick new session')}
+            >
+              {creatingSession
+                ? <ActivityIndicator size="small" color={theme.bg} />
+                : <Ionicons name="add" size={20} color={theme.bg} />}
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.contextStrip}>
           <Pressable
-            onPress={() => { setHostOpen((v) => !v); setProfileOpen(false); }}
-            style={styles.selectorChip}
+            onPress={() => {
+              if (connState === 'offline') {
+                void ensureConnected(gateway.id);
+              }
+              setHostOpen((v) => !v);
+              setProfileOpen(false);
+            }}
+            style={({ pressed }) => [styles.selectorChip, pressed && styles.selectorChipPressed]}
             accessibilityRole="button"
             accessibilityLabel={tx('Ganti komputer', 'Switch computer')}
           >
-            <View style={[styles.dot, { backgroundColor: dotColor }]} />
+            {isConnecting ? (
+              <ActivityIndicator size="small" color={theme.accent} style={styles.chipSpinner} />
+            ) : (
+              <View style={[styles.dot, { backgroundColor: dotColor }]} />
+            )}
             <Text style={styles.selectorText} numberOfLines={1}>{gateway.name}</Text>
-            <Ionicons name="chevron-down" size={12} color={theme.dim} />
+            {connTag ? (
+              <Text style={styles.connTagText} numberOfLines={1}>· {connTag}</Text>
+            ) : null}
+            <Ionicons name="chevron-down" size={13} color={theme.dim} />
           </Pressable>
+
           <Pressable
             onPress={toggleProfileMenu}
-            style={styles.selectorChip}
+            style={({ pressed }) => [styles.selectorChip, pressed && styles.selectorChipPressed]}
             accessibilityRole="button"
             accessibilityLabel={tx('Ganti profil', 'Switch profile')}
           >
-            <Ionicons name="person-outline" size={12} color={theme.muted} />
+            <Ionicons name="person-outline" size={13} color={theme.muted} />
             <Text style={styles.selectorText} numberOfLines={1}>{gateway.profile || 'default'}</Text>
-            <Ionicons name="chevron-down" size={12} color={theme.dim} />
-          </Pressable>
-        </View>
-        <View style={styles.headerRight}>
-          <LanguageSwitch />
-          <Pressable
-            onPress={quickNewSession}
-            disabled={creatingSession}
-            style={({ pressed }) => [styles.quickSessionBtn, pressed && { opacity: 0.8 }]}
-            accessibilityRole="button"
-            accessibilityLabel={tx('Mulai sesi cepat', 'Quick new session')}
-          >
-            {creatingSession
-              ? <ActivityIndicator size="small" color={theme.bg} />
-              : <Ionicons name="add" size={18} color={theme.bg} />}
+            <Ionicons name="chevron-down" size={13} color={theme.dim} />
           </Pressable>
         </View>
       </View>
+
+      {activeAlert ? (
+        <View
+          style={[
+            styles.alertBanner,
+            activeAlert.channel === 'input_needed' ? styles.alertBannerInput : styles.alertBannerDone,
+          ]}
+          testID="workspace-alert-banner"
+        >
+          <Ionicons
+            name={activeAlert.channel === 'input_needed' ? 'help-circle' : 'checkmark-circle'}
+            size={20}
+            color={activeAlert.channel === 'input_needed' ? theme.accent : theme.ok}
+          />
+          <View style={styles.alertCopy}>
+            <Text style={styles.alertTitle} numberOfLines={1}>{activeAlert.title}</Text>
+            <Text style={styles.alertBody} numberOfLines={2}>{activeAlert.body}</Text>
+          </View>
+          <Button
+            label={activeAlert.channel === 'input_needed' ? tx('Jawab', 'Reply') : tx('Buka', 'Open')}
+            onPress={() => {
+              const gwId = encodeURIComponent(activeAlert.gatewayId);
+              const sessId = encodeURIComponent(activeAlert.sessionId);
+              dismissAlert();
+              router.push(`/session/${gwId}/${sessId}`);
+            }}
+            compact
+          />
+          <Pressable
+            onPress={dismissAlert}
+            accessibilityRole="button"
+            accessibilityLabel={tx('Tutup notifikasi', 'Dismiss notification')}
+            hitSlop={6}
+            style={styles.alertDismissBtn}
+          >
+            <Ionicons name="close" size={17} color={theme.muted} />
+          </Pressable>
+        </View>
+      ) : null}
 
       {quickError ? (
         <View style={styles.errorStrip} accessibilityRole="alert">
@@ -277,7 +359,7 @@ export default function WorkspaceScreen() {
 
         <View style={styles.pane}>
           {tab === 'sessions' ? (
-            <SessionsPane gateway={gateway} rpc={rpc} onOpenSession={openSession} />
+            <SessionsPane gateway={gateway} rpc={rpc} refreshKey={connectedRefreshKey} onOpenSession={openSession} />
           ) : tab === 'projects' ? (
             <ProjectWorkspace gateway={gateway} wide={wideProjects} rpc={rpc} onOpenSession={openSession} />
           ) : tab === 'capabilities' ? (
@@ -302,7 +384,9 @@ export default function WorkspaceScreen() {
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
               >
-                <Ionicons name={item.icon} size={19} color={active ? theme.accent : theme.muted} />
+                <View style={[styles.bottomIconPill, active && styles.bottomIconPillActive]}>
+                  <Ionicons name={item.icon} size={19} color={active ? theme.accentText : theme.muted} />
+                </View>
                 <Text style={[styles.bottomLabel, active && styles.bottomLabelActive]} numberOfLines={1}>
                   {item.label}
                 </Text>
@@ -319,24 +403,42 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
   center: { flex: 1, backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10 },
   header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-    paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.panel,
+    paddingHorizontal: 14, paddingBottom: 10, gap: 8, backgroundColor: theme.panel,
     borderBottomWidth: 1, borderBottomColor: theme.border,
   },
-  headerLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  headerTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  contextStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  brand: { color: theme.text, fontSize: 16, fontWeight: '700', marginRight: 2 },
+  brand: { color: theme.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.2 },
   selectorChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingHorizontal: 9, paddingVertical: 5, borderRadius: 999,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    minHeight: 36, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999,
     borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
-    maxWidth: 132,
+    maxWidth: 210,
   },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  selectorText: { color: theme.text, fontSize: 12, flexShrink: 1 },
+  selectorChipPressed: { backgroundColor: theme.surfaceHover },
+  chipSpinner: { transform: [{ scale: 0.7 }] },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  selectorText: { color: theme.text, fontSize: 12, fontWeight: '500', flexShrink: 1 },
+  connTagText: { color: theme.muted, fontSize: 11, flexShrink: 1 },
   quickSessionBtn: {
-    width: 32, height: 32, borderRadius: theme.radiusSmall,
+    width: 44, height: 44, borderRadius: theme.radiusSmall,
     backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center',
+  },
+  alertBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    marginHorizontal: 14, marginTop: 10, marginBottom: 2,
+    paddingHorizontal: 12, paddingVertical: 10,
+    borderRadius: theme.radius, borderWidth: 1,
+  },
+  alertBannerInput: { backgroundColor: theme.accentSoft, borderColor: '#3A5B91' },
+  alertBannerDone: { backgroundColor: theme.okSoft, borderColor: '#325640' },
+  alertCopy: { flex: 1, minWidth: 0, gap: 2 },
+  alertTitle: { color: theme.text, fontSize: 13, fontWeight: '700' },
+  alertBody: { color: theme.muted, fontSize: 12, lineHeight: 16 },
+  alertDismissBtn: {
+    width: 36, height: 36, borderRadius: 18,
+    alignItems: 'center', justifyContent: 'center',
   },
   errorStrip: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
@@ -372,9 +474,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row', backgroundColor: theme.panel,
     borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 6,
   },
-  bottomItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 44 },
-  bottomLabel: { color: theme.muted, fontSize: 10, fontWeight: '500' },
-  bottomLabelActive: { color: theme.accent, fontWeight: '600' },
+  bottomItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, minHeight: 52 },
+  bottomIconPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 14,
+    backgroundColor: 'transparent',
+    overflow: 'hidden',
+  },
+  bottomIconPillActive: { backgroundColor: theme.accentSoft },
+  bottomLabel: { color: theme.muted, fontSize: 11, fontWeight: '500' },
+  bottomLabelActive: { color: theme.accentText, fontWeight: '600' },
   emptyTitle: { color: theme.text, fontSize: 16, fontWeight: '600' },
   emptyText: { color: theme.muted, fontSize: 12, textAlign: 'center', lineHeight: 18 },
 });

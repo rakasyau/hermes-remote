@@ -3,6 +3,7 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AppUpdateProvider } from '../components/AppUpdateProvider';
+import { HermesNotificationProvider } from '../components/HermesNotificationProvider';
 import { GatewayProvider } from '../lib/hermes/context';
 import { LanguageProvider, useI18n } from '../lib/i18n';
 import { theme } from '../theme';
@@ -36,10 +37,12 @@ export default function RootLayout() {
   return (
     <LanguageProvider>
       <GatewayProvider>
-        <AppUpdateProvider>
-          <StatusBar style="light" />
-          <RootStack />
-        </AppUpdateProvider>
+        <HermesNotificationProvider>
+          <AppUpdateProvider>
+            <StatusBar style="light" />
+            <RootStack />
+          </AppUpdateProvider>
+        </HermesNotificationProvider>
       </GatewayProvider>
     </LanguageProvider>
   );

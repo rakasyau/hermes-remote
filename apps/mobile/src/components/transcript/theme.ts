@@ -1,25 +1,20 @@
-/**
- * Palette and metrics for the transcript renderer.
- *
- * Mirrors Hermes Desktop's neutral dark chrome with the Nous blue accent
- * (`#4a84fe` in dark) instead of the terminal gold, so a reply reads the same
- * on the phone as in the app. Kept local to the transcript because the rest of
- * the mobile shell still uses `src/theme.ts`.
- */
+import { theme } from '../../theme';
+
+/** Shared workspace colors with the Hermes Desktop transcript accent. */
 export const transcriptColors = {
-  text: '#E6E8ED',
-  textSecondary: '#A6ACB8',
-  textMuted: '#7C828E',
-  surface: '#14161C',
-  surfaceAlt: '#191C23',
-  codeBg: '#101318',
-  border: '#262A33',
-  borderStrong: '#343945',
+  text: theme.text,
+  textSecondary: theme.muted,
+  textMuted: theme.dim,
+  surface: theme.surface,
+  surfaceAlt: theme.surfaceAlt,
+  codeBg: theme.bg,
+  border: theme.border,
+  borderStrong: theme.borderStrong,
   accent: '#4A84FE',
   link: '#6FA0FF',
-  ok: '#3FB950',
-  warn: '#D29922',
-  danger: '#FF7B72',
+  ok: theme.ok,
+  warn: theme.warn,
+  danger: theme.dangerText,
 } as const;
 
 export const transcriptFonts = {

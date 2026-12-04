@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppUpdate } from '../components/AppUpdateProvider';
+import { useHermesNotifications } from '../components/HermesNotificationProvider';
 import { Button, Card, Pill } from '../components/ui';
 import {
   connectRemote,
@@ -88,6 +89,13 @@ export default function GatewaysScreen({
     checkNow,
     openPrompt,
   } = useAppUpdate();
+  const {
+    supported: notifSupported,
+    permissionGranted: notifGranted,
+    enabled: notifEnabled,
+    setEnabled: setNotifEnabled,
+    requestPermission: requestNotifPermission,
+  } = useHermesNotifications();
   const [modal, setModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -489,6 +497,52 @@ export default function GatewaysScreen({
 
   const renderUpdateFooter = () => (
     <View style={styles.updateFooter}>
+      {notifSupported ? (
+        <View style={styles.updateFooterRow}>
+          <View style={styles.notifLabelGroup}>
+            <Ionicons
+              name={notifEnabled && notifGranted ? 'notifications-outline' : 'notifications-off-outline'}
+              size={15}
+              color={notifEnabled && notifGranted ? theme.ok : theme.muted}
+            />
+            <Text style={styles.notifLabelText}>
+              {!notifGranted
+                ? tx('Notifikasi: perlu izin', 'Notifications: permission needed')
+                : notifEnabled
+                  ? tx('Notifikasi: aktif', 'Notifications: on')
+                  : tx('Notifikasi: nonaktif', 'Notifications: off')}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              if (!notifGranted) {
+                void requestNotifPermission().then((ok) => {
+                  if (ok && !notifEnabled) void setNotifEnabled(true);
+                });
+              } else {
+                void setNotifEnabled(!notifEnabled);
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={tx('Pengaturan notifikasi', 'Notification settings')}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.updateCheckBtn,
+              notifEnabled && notifGranted && styles.notifActiveBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.updateCheckText, notifEnabled && notifGranted && styles.notifActiveText]}>
+              {!notifGranted
+                ? tx('Izinkan', 'Allow')
+                : notifEnabled
+                  ? tx('Matikan', 'Turn off')
+                  : tx('Aktifkan', 'Turn on')}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <View style={styles.updateFooterRow}>
         <Text style={styles.updateVersionText}>{`Hermes Remote v${installedVersion}`}</Text>
         <Pressable
@@ -893,8 +947,8 @@ const styles = StyleSheet.create({
   listSummary: { color: theme.dim, fontSize: 12, marginTop: 2 },
   toolbarActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   iconActionBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: theme.radiusSmall,
     borderWidth: 1,
     borderColor: theme.border,
@@ -905,11 +959,11 @@ const styles = StyleSheet.create({
   addHostBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: theme.accent,
     borderRadius: theme.radiusSmall,
-    paddingHorizontal: 12,
-    minHeight: 34,
+    paddingHorizontal: 14,
+    minHeight: 44,
   },
   addHostText: { color: theme.bg, fontSize: 13, fontWeight: '700' },
   content: { paddingHorizontal: 16, paddingBottom: 32 },
@@ -938,7 +992,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: theme.border,
-    gap: 6,
+    gap: 10,
   },
   updateFooterRow: {
     flexDirection: 'row',
@@ -946,21 +1000,40 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  notifLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  notifLabelText: {
+    color: theme.muted,
+    fontSize: 12,
+    flexShrink: 1,
+  },
   updateVersionText: {
     color: theme.dim,
     fontSize: 12,
     fontFamily: theme.mono,
   },
   updateCheckBtn: {
-    minHeight: 30,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: theme.border,
     backgroundColor: theme.surface,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  notifActiveBtn: {
+    borderColor: '#325640',
+    backgroundColor: theme.okSoft,
+  },
+  notifActiveText: {
+    color: theme.ok,
   },
   updateCheckBtnActive: {
     borderColor: theme.accent,

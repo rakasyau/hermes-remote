@@ -3,7 +3,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -25,6 +25,7 @@ import type { GatewayConfig } from '../lib/hermes/types';
 import { useI18n } from '../lib/i18n';
 import { KeyboardShiftView } from '../lib/useKeyboardInset';
 import { theme } from '../theme';
+import { paneStyles } from './ui';
 
 type Props = {
   rpc: RpcSocket | null;
@@ -369,7 +370,8 @@ export function Composer({
   }, [modelRows, modelQuery]);
 
   const canSend = !busy && !uploading && (text.trim().length > 0 || attachments.length > 0);
-  const canSteer = busy && Boolean(onSteer) && text.trim().length > 0 && !steering;
+  const showSteer = busy && Boolean(onSteer) && (text.trim().length > 0 || steering);
+  const attachDisabled = uploading || busy;
   const freeSuffix = lang === 'en' ? ' · free' : ' · gratis';
   const modelLabel = model ? model.split('/').pop()?.replace(':free', freeSuffix) : 'Model';
   const wrapBottom = keyboardVisible ? 8 : Math.max(10, insets.bottom);
@@ -388,11 +390,12 @@ export function Composer({
               <Text style={styles.chipText} numberOfLines={1}>{file.name}</Text>
               <Text style={styles.chipSize}>{formatBytes(file.size)}</Text>
               <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={tx(`Hapus ${file.name}`, `Remove ${file.name}`)}
                 onPress={() => removeAttachment(idx)}
-                hitSlop={6}
+                style={({ pressed }) => [paneStyles.iconButton, pressed && paneStyles.pressed]}
               >
-                <Ionicons name="close" size={14} color={theme.muted} />
+                <Ionicons name="close" size={16} color={theme.muted} />
               </Pressable>
             </View>
           ))}
@@ -401,34 +404,27 @@ export function Composer({
 
       {slashSuggestions.length > 0 ? (
         <View style={styles.slashList}>
-          {slashSuggestions.map(([cmd, desc]) => (
-            <Pressable
-              key={cmd}
-              onPress={() => setText(`${cmd} `)}
-              style={({ pressed }) => [styles.slashRow, pressed && { backgroundColor: theme.surfaceHover }]}
-            >
-              <Text style={styles.slashCmd}>{cmd}</Text>
-              <Text style={styles.slashDesc} numberOfLines={1}>{desc}</Text>
-            </Pressable>
-          ))}
+          <ScrollView keyboardShouldPersistTaps="handled" style={styles.slashScroll}>
+            {slashSuggestions.map(([cmd, desc], index) => (
+              <Pressable
+                key={cmd}
+                accessibilityRole="button"
+                onPress={() => setText(`${cmd} `)}
+                style={({ pressed }) => [
+                  styles.slashRow, index > 0 && styles.slashDivider, pressed && paneStyles.pressed,
+                ]}
+              >
+                <Text style={styles.slashCmd} numberOfLines={1}>{cmd}</Text>
+                <Text style={styles.slashDesc} numberOfLines={2}>{desc}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
       ) : null}
 
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
 
       <View style={styles.composer}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tx('Lampirkan file atau gambar', 'Attach file or image')}
-          onPress={attach}
-          disabled={uploading || busy}
-          style={[styles.iconButton, (uploading || busy) && styles.disabled]}
-        >
-          {uploading
-            ? <ActivityIndicator color={theme.muted} size="small" />
-            : <Ionicons name="attach-outline" size={20} color={theme.muted} />}
-        </Pressable>
-
         <TextInput
           value={text}
           onChangeText={setText}
@@ -438,50 +434,71 @@ export function Composer({
               : tx('Tulis pesan atau /perintah…', 'Write a message or /command…')
           }
           placeholderTextColor={theme.dim}
+          selectionColor={theme.accent}
+          underlineColorAndroid="transparent"
           accessibilityLabel={tx('Ketik pesan untuk Hermes', 'Message input for Hermes')}
           style={styles.input}
           multiline
           maxLength={8000}
         />
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tx('Pilih model dan penalaran', 'Choose model and reasoning')}
-          onPress={openModels}
-          style={styles.modelButton}
-        >
-          <Ionicons name="sparkles-outline" size={13} color={theme.muted} />
-          <Text style={styles.modelText} numberOfLines={1}>{modelLabel}</Text>
-          <Ionicons name="chevron-down" size={12} color={theme.dim} />
-        </Pressable>
-
-        {canSteer ? (
+        <View style={styles.controls}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={tx('Arahkan respons yang berjalan', 'Steer active response')}
-            onPress={steer}
-            disabled={steering}
-            style={styles.steerBtn}
+            accessibilityLabel={tx('Lampirkan file atau gambar', 'Attach file or image')}
+            accessibilityState={{ disabled: attachDisabled, busy: uploading }}
+            onPress={attach}
+            disabled={attachDisabled}
+            style={({ pressed }) => [paneStyles.iconButton, paneStyles.outline, pressed && paneStyles.pressed, attachDisabled && styles.disabled]}
           >
-            {steering
-              ? <ActivityIndicator color={theme.bg} size="small" />
-              : <Ionicons name="return-down-forward" size={16} color={theme.bg} />}
+            {uploading
+              ? <ActivityIndicator color={theme.muted} size="small" />
+              : <Ionicons name="attach-outline" size={22} color={attachDisabled ? theme.dim : theme.text} />}
           </Pressable>
-        ) : null}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={busy ? tx('Hentikan balasan', 'Stop response') : tx('Kirim pesan', 'Send message')}
-          onPress={busy ? onInterrupt : send}
-          disabled={!busy && !canSend}
-          style={[styles.send, busy ? styles.stop : null, !busy && !canSend ? styles.sendDisabled : null]}
-        >
-          <Ionicons
-            name={busy ? 'stop' : 'arrow-up'}
-            size={18}
-            color={busy ? theme.text : '#FFFFFF'}
-          />
-        </Pressable>
+          <View style={styles.modelSlot}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tx('Pilih model dan penalaran', 'Choose model and reasoning')}
+              accessibilityValue={{ text: modelLabel }}
+              onPress={openModels}
+              style={({ pressed }) => [styles.modelButton, pressed && paneStyles.pressed]}
+            >
+              <Ionicons name="sparkles-outline" size={15} color={theme.muted} />
+              <Text style={styles.modelText} numberOfLines={1}>{modelLabel}</Text>
+              <Ionicons name="chevron-down" size={13} color={theme.dim} />
+            </Pressable>
+          </View>
+
+          {showSteer ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tx('Arahkan respons yang berjalan', 'Steer active response')}
+              accessibilityState={{ disabled: steering, busy: steering }}
+              onPress={steer}
+              disabled={steering}
+              style={({ pressed }) => [paneStyles.iconButton, styles.send, pressed && styles.actionPressed]}
+            >
+              {steering
+                ? <ActivityIndicator color={theme.bg} size="small" />
+                : <Ionicons name="return-down-forward" size={18} color={theme.bg} />}
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={busy ? tx('Hentikan balasan', 'Stop response') : tx('Kirim pesan', 'Send message')}
+            accessibilityState={{ disabled: !busy && !canSend }}
+            onPress={busy ? onInterrupt : send}
+            disabled={!busy && !canSend}
+            style={({ pressed }) => [
+              paneStyles.iconButton, styles.send, busy && styles.stop,
+              !busy && !canSend && styles.sendDisabled, pressed && styles.actionPressed,
+            ]}
+          >
+            <Ionicons name={busy ? 'stop' : 'arrow-up'} size={21} color={busy ? theme.dangerText : canSend ? theme.bg : theme.dim} />
+          </Pressable>
+        </View>
       </View>
 
       <Modal visible={pickerOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPickerOpen(false)}>
@@ -490,7 +507,12 @@ export function Composer({
             <View style={styles.sheet}>
               <View style={styles.sheetHeader}>
                 <Text style={styles.sheetTitle}>{tx('Model & penalaran', 'Model & reasoning')}</Text>
-                <Pressable onPress={() => setPickerOpen(false)} accessibilityLabel={tx('Tutup pemilih model', 'Close model picker')}>
+                <Pressable
+                  onPress={() => setPickerOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel={tx('Tutup pemilih model', 'Close model picker')}
+                  style={({ pressed }) => [paneStyles.iconButton, pressed && paneStyles.pressed]}
+                >
                   <Ionicons name="close" size={22} color={theme.muted} />
                 </Pressable>
               </View>
@@ -505,11 +527,12 @@ export function Composer({
                         key={String(item.value ?? 'auto')}
                         onPress={() => chooseReasoning(item.value)}
                         disabled={reasoningBusy}
-                        style={[styles.reasoningChip, active && styles.reasoningChipActive]}
+                        hitSlop={5}
+                        style={({ pressed }) => [paneStyles.filterChip, active && paneStyles.filterActive, pressed && styles.actionPressed]}
                         accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
+                        accessibilityState={{ selected: active, disabled: reasoningBusy }}
                       >
-                        <Text style={[styles.reasoningText, active && styles.reasoningTextActive]}>
+                        <Text style={[paneStyles.filterText, active && paneStyles.filterTextActive]}>
                           {item.label}
                         </Text>
                       </Pressable>
@@ -523,6 +546,8 @@ export function Composer({
                 onChangeText={setModelQuery}
                 placeholder={tx('Cari model atau provider…', 'Search model or provider…')}
                 placeholderTextColor={theme.dim}
+                selectionColor={theme.accent}
+                underlineColorAndroid="transparent"
                 autoCapitalize="none"
                 autoCorrect={false}
                 style={styles.search}
@@ -532,7 +557,7 @@ export function Composer({
                 <View style={styles.confirmBox} accessibilityRole="alert">
                   <Text style={styles.confirmText}>{confirmPending.message}</Text>
                   <View style={styles.confirmActions}>
-                    <Pressable onPress={() => setConfirmPending(null)} style={styles.confirmCancel}>
+                    <Pressable onPress={() => setConfirmPending(null)} style={styles.confirmCancel} accessibilityRole="button">
                       <Text style={styles.confirmCancelText}>{tx('Batal', 'Cancel')}</Text>
                     </Pressable>
                     <Pressable
@@ -541,6 +566,7 @@ export function Composer({
                         confirmPending.confirmToken,
                       )}
                       style={styles.confirmProceed}
+                      accessibilityRole="button"
                     >
                       <Text style={styles.confirmProceedText}>{tx('Konfirmasi', 'Confirm')}</Text>
                     </Pressable>
@@ -548,7 +574,7 @@ export function Composer({
                 </View>
               ) : null}
 
-              {modelError ? <Text style={styles.error}>{modelError}</Text> : null}
+              {modelError ? <Text style={styles.error} accessibilityRole="alert">{modelError}</Text> : null}
 
               {modelBusy && modelRows.length === 0 ? (
                 <ActivityIndicator color={theme.accent} style={{ marginTop: 24 }} />
@@ -562,7 +588,9 @@ export function Composer({
                     return (
                       <Pressable
                         onPress={() => chooseModel(item)}
-                        style={({ pressed }) => [styles.modelRow, pressed && { backgroundColor: theme.surfaceHover }]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={({ pressed }) => [styles.modelRow, pressed && paneStyles.pressed]}
                       >
                         <View style={{ flex: 1 }}>
                           <Text style={styles.modelName} numberOfLines={1}>{item.label}</Text>
@@ -598,84 +626,76 @@ const styles = StyleSheet.create({
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
   chip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
     maxWidth: '100%', borderWidth: 1, borderColor: theme.border,
-    backgroundColor: theme.surface, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 5,
+    backgroundColor: theme.surface, borderRadius: theme.radiusSmall, paddingLeft: 10,
   },
-  chipText: { color: theme.text, fontSize: 11, maxWidth: 150 },
-  chipSize: { color: theme.dim, fontSize: 10 },
+  chipText: { color: theme.text, fontSize: 12, maxWidth: 150, flexShrink: 1 },
+  chipSize: { color: theme.dim, fontSize: 11 },
   slashList: {
-    marginBottom: 8, borderRadius: theme.radiusSmall, borderWidth: 1,
-    borderColor: theme.border, backgroundColor: theme.surface, overflow: 'hidden',
+    marginBottom: 8, borderRadius: theme.radius, borderWidth: 1,
+    borderColor: theme.borderStrong, backgroundColor: theme.surfaceElevated,
   },
+  slashScroll: { maxHeight: 192, borderRadius: theme.radius, overflow: 'hidden' },
   slashRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingHorizontal: 10, paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border,
+    flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48,
+    paddingHorizontal: 12, paddingVertical: 8,
   },
-  slashCmd: { color: theme.accent, fontSize: 12, fontWeight: '600', fontFamily: theme.mono },
-  slashDesc: { color: theme.muted, fontSize: 12, flex: 1 },
-  error: { color: theme.danger, fontSize: 11, marginBottom: 6, paddingHorizontal: 2 },
+  slashDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderStrong },
+  slashCmd: { color: theme.accentText, fontSize: 13, fontWeight: '600', fontFamily: theme.mono, maxWidth: '45%' },
+  slashDesc: { color: theme.muted, fontSize: 13, flex: 1 },
+  error: { color: theme.dangerText, backgroundColor: theme.dangerSoft, padding: 10, borderRadius: theme.radiusSmall, fontSize: 13, marginBottom: 8 },
   composer: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: 6,
-    borderWidth: 1, borderColor: theme.borderStrong, borderRadius: 14,
-    backgroundColor: theme.surface, padding: 6,
+    gap: 4, borderWidth: 1, borderColor: theme.borderStrong, borderRadius: theme.radius,
+    backgroundColor: theme.surface, paddingHorizontal: 8, paddingBottom: 8,
   },
-  iconButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  disabled: { opacity: 0.45 },
+  controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  disabled: { opacity: 0.6 },
   input: {
-    flex: 1, minHeight: 34, maxHeight: 130, color: theme.text,
-    fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingTop: 6, paddingBottom: 6,
+    minHeight: 44, maxHeight: 128, color: theme.text, textAlignVertical: 'top',
+    fontSize: 15, paddingHorizontal: 4, paddingVertical: 8,
   },
+  modelSlot: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
   modelButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    maxWidth: 120, paddingHorizontal: 7, paddingVertical: 6, borderRadius: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, maxWidth: '100%',
+    paddingHorizontal: 10, paddingVertical: 6, borderRadius: theme.radiusSmall,
+    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surfaceAlt,
   },
-  modelText: { color: theme.muted, fontSize: 10, maxWidth: 80 },
-  steerBtn: {
-    width: 32, height: 32, borderRadius: 9, backgroundColor: theme.accent,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  send: {
-    width: 32, height: 32, borderRadius: 9, backgroundColor: theme.accent,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  stop: { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.borderStrong },
-  sendDisabled: { opacity: 0.35 },
+  modelText: { color: theme.text, fontSize: 12, fontWeight: '500', flexShrink: 1 },
+  send: { backgroundColor: theme.accent },
+  stop: { backgroundColor: theme.dangerSoft, borderWidth: 1, borderColor: theme.danger },
+  sendDisabled: { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.border },
+  actionPressed: { opacity: 0.76 },
   sheetRoot: { flex: 1, backgroundColor: theme.bg },
   sheet: { flex: 1, backgroundColor: theme.bg, paddingHorizontal: 16, paddingTop: 14 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  sheetTitle: { color: theme.text, fontSize: 18, fontWeight: '600' },
+  sheetTitle: { color: theme.text, fontSize: 18, fontWeight: '600', flexShrink: 1 },
   reasoningBox: { marginBottom: 12, gap: 6 },
   reasoningLabel: { color: theme.muted, fontSize: 12, fontWeight: '600' },
-  reasoningRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  reasoningChip: {
-    paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999,
-    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
-  },
-  reasoningChipActive: { borderColor: theme.accent, backgroundColor: theme.accentSoft },
-  reasoningText: { color: theme.muted, fontSize: 12, fontWeight: '500' },
-  reasoningTextActive: { color: theme.accent, fontWeight: '600' },
+  reasoningRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 5 },
   search: {
     borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-    backgroundColor: theme.surface, color: theme.text, padding: 11, fontSize: 14, marginBottom: 10,
+    backgroundColor: theme.surface, color: theme.text, padding: 11, fontSize: 14, marginBottom: 10, minHeight: 48,
   },
   confirmBox: {
     marginBottom: 10, padding: 10, borderRadius: theme.radiusSmall,
-    borderWidth: 1, borderColor: theme.warn, backgroundColor: theme.surface, gap: 8,
+    borderWidth: 1, borderColor: theme.warn, backgroundColor: theme.warnSoft, gap: 8,
   },
   confirmText: { color: theme.text, fontSize: 12 },
-  confirmActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  confirmActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   confirmCancel: {
     paddingHorizontal: 12, paddingVertical: 6, borderRadius: theme.radiusSmall,
-    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surfaceAlt,
+    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surfaceAlt, minHeight: 48, justifyContent: 'center',
   },
   confirmCancelText: { color: theme.muted, fontSize: 12, fontWeight: '600' },
-  confirmProceed: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: theme.radiusSmall, backgroundColor: theme.accent },
+  confirmProceed: {
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: theme.radiusSmall, backgroundColor: theme.accent,
+    minHeight: 48, justifyContent: 'center',
+  },
   confirmProceedText: { color: theme.bg, fontSize: 12, fontWeight: '700' },
   modelRow: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 11, paddingHorizontal: 6, borderRadius: 8,
+    paddingVertical: 12, paddingHorizontal: 6, borderRadius: 8, minHeight: 48,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border,
   },
   modelName: { color: theme.text, fontSize: 14 },

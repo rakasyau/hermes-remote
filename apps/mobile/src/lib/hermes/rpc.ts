@@ -103,6 +103,17 @@ export class RpcSocket {
     return !this.closed && this.ws.readyState === OPEN;
   }
 
+  async verifyAlive(timeoutMs = 3500): Promise<boolean> {
+    if (!this.isOpen) return false;
+    try {
+      await this.request('runtime.describe', {}, timeoutMs);
+      return true;
+    } catch {
+      this.close();
+      return false;
+    }
+  }
+
   request(method: string, params: Record<string, unknown> = {}, timeoutMs = 30000): Promise<any> {
     if (!this.isOpen) return Promise.reject(new Error('koneksi gateway terputus'));
     const id = this.nextId++;

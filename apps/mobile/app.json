@@ -2,7 +2,7 @@
   "expo": {
     "name": "Hermes Remote",
     "slug": "hermes-remote",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -30,6 +30,7 @@
       ],
       "./plugins/withShortCmakePaths.js",
       "./plugins/withApkInstaller.js",
+      "./plugins/withNotifications.js",
       [
         "expo-camera",
         {
@@ -49,7 +50,7 @@
     },
     "android": {
       "package": "dev.hermes.remote",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#0D1015",
         "foregroundImage": "./assets/android-icon-foreground.png",

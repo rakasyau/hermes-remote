@@ -11,6 +11,9 @@ const ALIASES = { 'react-native': 'react-native-web' };
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === '@expo/vector-icons') {
+      return { url: 'virtual:expo-vector-icons', shortCircuit: true };
+    }
     const alias = ALIASES[specifier];
     if (alias) return nextResolve(alias, context);
     if (specifier.startsWith('.') && !/\.[cm]?[jt]sx?$/.test(specifier)) {
@@ -23,6 +26,13 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url === 'virtual:expo-vector-icons') {
+      return {
+        format: 'module',
+        source: "export const Ionicons = () => null; Ionicons.font = {}; export default { Ionicons };",
+        shortCircuit: true,
+      };
+    }
     if (/\.tsx?$/.test(url)) {
       const { source } = nextLoad(url, { ...context, format: 'module' });
       const compiled = ts.transpileModule(String(source), {

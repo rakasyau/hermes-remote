@@ -1,6 +1,7 @@
 export type GatewayKind = 'remote' | 'local';
 export type AuthMode = 'bearer' | 'session' | 'none';
 export type NetworkVia = 'lan' | 'tailscale' | 'public' | 'local';
+export type GatewayConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 export type HostStatus = {
   state: 'checking' | 'online' | 'hermes_stopped' | 'offline';
@@ -73,15 +74,22 @@ export type ChatMessage = {
   images?: string[];
 };
 
+export type ClarifyQuestionItem = {
+  qid: string;
+  question: string;
+  choices?: string[];
+  multiSelect?: boolean;
+};
+
 /**
  * Something the gateway is waiting on the user for.
  * - `approval` / `clarify` events (canonical sessions) are answered with
  *   `approval.respond` / `clarify.respond` and need `executionGeneration`.
- * - server request frames (`frameId`) are answered on the same JSON-RPC id.
+ * - live server requests are answered on their JSON-RPC id; replayed requests use `request.answer`.
  */
 export type PendingPrompt = {
   key: string;
-  kind: 'approval' | 'clarify' | 'sudo' | 'secret';
+  kind: 'approval' | 'clarify' | 'sudo' | 'secret' | 'vault_unlock' | 'vault_code';
   sessionId: string;
   promptId?: string;
   executionGeneration?: number;
@@ -90,6 +98,16 @@ export type PendingPrompt = {
   choices: string[];
   /** clarify server request: the question ids to answer */
   questionIds?: string[];
+  questions?: ClarifyQuestionItem[];
+  answers?: Record<string, string>;
+  multiSelect?: boolean;
+  fromOpenRequest?: boolean;
+  allowPermanent?: boolean;
+  command?: string;
+  path?: string;
+  host?: string;
+  risk?: string;
+  approvalKind?: 'command' | 'access' | 'network';
 };
 
 /** @deprecated kept for older imports */

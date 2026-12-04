@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HostFolderPicker } from './HostFolderPicker';
+import { Button, Card, PaneError, PaneSearch, Pill, paneStyles } from './ui';
 import { baseName, createGeneralSession, loadProjects, type ProjectRow } from '../lib/hermes/projects';
 import type { RpcLike } from '../lib/hermes/sessionModel';
 import {
@@ -27,10 +28,12 @@ type FilterMode = 'all' | 'active' | 'pinned' | 'archived';
 export function SessionsPane({
   gateway,
   rpc,
+  refreshKey = 0,
   onOpenSession,
 }: {
   gateway?: GatewayConfig;
   rpc: () => Promise<RpcLike>;
+  refreshKey?: number;
   onOpenSession: (sessionId: string) => void;
 }) {
   const { tx, lang } = useI18n();
@@ -97,7 +100,7 @@ export function SessionsPane({
     const delay = query.trim() ? 220 : 0;
     const timer = setTimeout(() => { fetchSessions(null).catch(() => {}); }, delay);
     return () => clearTimeout(timer);
-  }, [fetchSessions, query]);
+  }, [fetchSessions, query, refreshKey]);
 
   const visibleSessions = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -253,68 +256,51 @@ export function SessionsPane({
 
   return (
     <View style={styles.screen}>
-      <View style={styles.toolbar}>
-        <Text style={styles.heading} accessibilityRole="header">{tx('Sesi', 'Sessions')}</Text>
+      <View style={paneStyles.toolbar}>
+        <Text style={paneStyles.heading} accessibilityRole="header">{tx('Sesi', 'Sessions')}</Text>
         <Pressable
           onPress={handleNewSession}
           disabled={creating}
           accessibilityRole="button"
           accessibilityLabel={tx('Buat sesi baru', 'Create new session')}
-          style={({ pressed }) => [styles.primaryButton, creating && styles.disabled, pressed && { opacity: 0.8 }]}
+          accessibilityState={{ disabled: creating, busy: creating }}
+          style={({ pressed }) => [paneStyles.primaryButton, creating && styles.disabled, pressed && { opacity: 0.8 }]}
         >
           {creating ? <ActivityIndicator size="small" color={theme.bg} /> : (
             <>
               <Ionicons name="add" size={16} color={theme.bg} />
-              <Text style={styles.primaryText}>{tx('Sesi baru', 'New session')}</Text>
+              <Text style={paneStyles.primaryText}>{tx('Sesi baru', 'New session')}</Text>
             </>
           )}
         </Pressable>
       </View>
 
-      <View style={styles.searchRow}>
-        <Ionicons name="search" size={15} color={theme.dim} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder={tx('Cari judul, isi, atau folder…', 'Search title, content, or folder…')}
-          placeholderTextColor={theme.dim}
-          style={styles.searchInput}
-          accessibilityLabel={tx('Cari sesi', 'Search sessions')}
-          returnKeyType="search"
-          autoCorrect={false}
-        />
-        {query ? (
-          <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel={tx('Hapus pencarian', 'Clear search')} hitSlop={8}>
-            <Ionicons name="close-circle" size={16} color={theme.dim} />
-          </Pressable>
-        ) : null}
-      </View>
+      <PaneSearch
+        value={query}
+        onChangeText={setQuery}
+        placeholder={tx('Cari judul, isi, atau folder…', 'Search title, content, or folder…')}
+        label={tx('Cari sesi', 'Search sessions')}
+      />
 
-      <View style={styles.filterRow}>
+      <View style={paneStyles.filterRow}>
         {filters.map((f) => {
           const active = filter === f.id;
           return (
             <Pressable
               key={f.id}
               onPress={() => setFilter(f.id)}
+              hitSlop={5}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              style={[styles.filterChip, active && styles.filterChipActive]}
+              style={({ pressed }) => [paneStyles.filterChip, active && paneStyles.filterActive, pressed && styles.disabled]}
             >
-              <Text style={[styles.filterText, active && styles.filterTextActive]}>{f.label}</Text>
+              <Text style={[paneStyles.filterText, active && paneStyles.filterTextActive]}>{f.label}</Text>
             </Pressable>
           );
         })}
       </View>
 
-      {error ? (
-        <View style={styles.errorBox} accessibilityRole="alert">
-          <Text style={styles.errorText}>{error}</Text>
-          <Pressable onPress={() => fetchSessions(null)} accessibilityRole="button">
-            <Text style={styles.retry}>{tx('Muat ulang', 'Reload')}</Text>
-          </Pressable>
-        </View>
-      ) : null}
+      {error ? <PaneError message={error} onRetry={() => fetchSessions(null)} /> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
       {loading && sessions.length === 0 ? (
@@ -323,7 +309,8 @@ export function SessionsPane({
         <FlatList
           data={visibleSessions}
           keyExtractor={(item) => item.sessionId}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={paneStyles.list}
+          keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => fetchSessions(null)} tintColor={theme.accent} />}
           renderItem={({ item }) => (
             <View style={styles.row}>
@@ -331,7 +318,8 @@ export function SessionsPane({
                 onPress={() => onOpenSession(item.sessionId)}
                 accessibilityRole="button"
                 accessibilityLabel={tx(`Buka sesi ${item.title}`, `Open session ${item.title}`)}
-                style={({ pressed }) => [styles.rowMain, pressed && { opacity: 0.75 }]}
+                accessibilityValue={item.running || item.live ? { text: item.running ? tx('Berjalan', 'Running') : tx('Aktif', 'Active') } : undefined}
+                style={({ pressed }) => [styles.rowMain, pressed && paneStyles.pressed]}
               >
                 <View style={styles.rowIcon}>
                   {item.running || item.live ? (
@@ -345,11 +333,16 @@ export function SessionsPane({
                   )}
                 </View>
                 <View style={styles.rowBody}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>{item.title}</Text>
-                  <Text style={styles.rowPreview} numberOfLines={1}>
+                  <View style={styles.rowTitleLine}>
+                    <Text style={styles.rowTitle} numberOfLines={2}>{item.title}</Text>
+                    {item.running || item.live ? (
+                      <Pill text={item.running ? tx('Berjalan', 'Running') : tx('Aktif', 'Active')} tone="ok" />
+                    ) : null}
+                  </View>
+                  <Text style={styles.rowPreview} numberOfLines={2}>
                     {item.lastReply || item.preview || (item.cwd ? baseName(item.cwd) : tx('Belum ada pesan', 'No messages yet'))}
                   </Text>
-                  <Text style={styles.rowMeta} numberOfLines={1}>
+                  <Text style={styles.rowMeta} numberOfLines={2}>
                     {[
                       item.cwd ? baseName(item.cwd) : null,
                       item.gitBranch ? item.gitBranch : null,
@@ -363,34 +356,40 @@ export function SessionsPane({
                 onPress={() => openMenu(item)}
                 accessibilityRole="button"
                 accessibilityLabel={tx(`Aksi sesi ${item.title}`, `Actions for ${item.title}`)}
-                hitSlop={8}
-                style={styles.moreButton}
+                hitSlop={4}
+                style={({ pressed }) => [paneStyles.iconButton, pressed && paneStyles.pressed]}
               >
-                <Ionicons name="ellipsis-horizontal" size={16} color={theme.muted} />
+                <Ionicons name="ellipsis-vertical" size={18} color={theme.muted} />
               </Pressable>
             </View>
           )}
-          ListEmptyComponent={(
-            <View style={styles.emptyBlock}>
-              <Text style={styles.emptyTitle}>
+          ListEmptyComponent={error ? undefined : (
+            <Card style={paneStyles.empty}>
+              <Text style={paneStyles.emptyTitle}>
                 {query
                   ? tx('Sesi tidak ditemukan', 'No matching sessions')
                   : filter === 'archived'
                     ? tx('Belum ada sesi di arsip', 'No archived sessions')
-                    : tx('Belum ada sesi', 'No sessions yet')}
+                    : filter === 'active'
+                      ? tx('Tidak ada sesi aktif', 'No active sessions')
+                      : filter === 'pinned'
+                        ? tx('Belum ada sesi yang disematkan', 'No pinned sessions')
+                        : tx('Belum ada sesi', 'No sessions yet')}
               </Text>
-              {!query && filter !== 'archived' ? (
-                <Pressable onPress={handleNewSession} accessibilityRole="button">
-                  <Text style={styles.retry}>{tx('Mulai sesi baru', 'Start new session')}</Text>
-                </Pressable>
-              ) : null}
-            </View>
+              {query ? (
+                <Button label={tx('Hapus pencarian', 'Clear search')} onPress={() => setQuery('')} tone="ghost" />
+              ) : filter === 'all' ? (
+                <Button label={tx('Mulai sesi baru', 'Start new session')} onPress={handleNewSession} loading={creating} tone="ghost" />
+              ) : (
+                <Button label={tx('Tampilkan semua sesi', 'Show all sessions')} onPress={() => setFilter('all')} tone="ghost" />
+              )}
+            </Card>
           )}
           ListFooterComponent={nextCursor ? (
             <Pressable
               onPress={() => fetchSessions(nextCursor)}
               disabled={loadingMore}
-              style={styles.loadMore}
+              style={({ pressed }) => [styles.loadMore, pressed && paneStyles.pressed]}
               accessibilityRole="button"
               accessibilityLabel={tx('Muat lebih banyak sesi', 'Load more sessions')}
             >
@@ -405,15 +404,24 @@ export function SessionsPane({
       <Modal visible={Boolean(menuTarget)} transparent animationType="fade" onRequestClose={closeMenu}>
         <View style={styles.modalBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={closeMenu} />
-          <View style={[styles.sheet, { paddingBottom: Math.max(18, insets.bottom + 8), marginBottom: keyboardHeight }]}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            style={[styles.sheet, { marginBottom: keyboardHeight }]}
+            contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(18, insets.bottom + 8) }]}
+          >
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle} numberOfLines={1}>{menuTarget?.title || tx('Aksi sesi', 'Session actions')}</Text>
-              <Pressable onPress={closeMenu} accessibilityRole="button" accessibilityLabel={tx('Tutup', 'Close')} hitSlop={8}>
+              <Pressable
+                onPress={closeMenu}
+                accessibilityRole="button"
+                accessibilityLabel={tx('Tutup', 'Close')}
+                style={({ pressed }) => [paneStyles.iconButton, pressed && paneStyles.pressed]}
+              >
                 <Ionicons name="close" size={20} color={theme.muted} />
               </Pressable>
             </View>
 
-            {actionError ? <Text style={styles.sheetError}>{actionError}</Text> : null}
+            {actionError ? <Text style={styles.sheetError} accessibilityRole="alert">{actionError}</Text> : null}
 
             {menuMode === 'actions' && menuTarget ? (
               <View style={styles.actionList}>
@@ -455,6 +463,7 @@ export function SessionsPane({
                   onChangeText={setRenameText}
                   placeholder={tx('Judul sesi baru', 'New session title')}
                   placeholderTextColor={theme.dim}
+                  underlineColorAndroid="transparent"
                   style={styles.sheetInput}
                   autoFocus
                 />
@@ -465,9 +474,9 @@ export function SessionsPane({
                   <Pressable
                     onPress={runRename}
                     disabled={actionBusy || !renameText.trim()}
-                    style={[styles.primaryButton, (actionBusy || !renameText.trim()) && styles.disabled]}
+                    style={[paneStyles.primaryButton, (actionBusy || !renameText.trim()) && styles.disabled]}
                   >
-                    <Text style={styles.primaryText}>{actionBusy ? tx('Menyimpan…', 'Saving…') : tx('Simpan', 'Save')}</Text>
+                    <Text style={paneStyles.primaryText}>{actionBusy ? tx('Menyimpan…', 'Saving…') : tx('Simpan', 'Save')}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -514,7 +523,7 @@ export function SessionsPane({
                 </View>
               </View>
             ) : null}
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
@@ -534,97 +543,67 @@ export function SessionsPane({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
-  toolbar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8,
-  },
-  heading: { color: theme.text, fontSize: 18, fontWeight: '600' },
-  primaryButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    backgroundColor: theme.accent, borderRadius: theme.radiusSmall,
-    paddingHorizontal: 12, minHeight: 36, justifyContent: 'center',
-  },
-  disabled: { opacity: 0.45 },
-  primaryText: { color: theme.bg, fontSize: 13, fontWeight: '700' },
-  searchRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8,
-    borderWidth: 1, borderColor: theme.border, borderRadius: theme.radiusSmall,
-    backgroundColor: theme.surface, paddingHorizontal: 10, minHeight: 38,
-  },
-  searchInput: { flex: 1, color: theme.text, fontSize: 13, paddingVertical: 8 },
-  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, marginBottom: 8 },
-  filterChip: {
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999,
-    borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
-  },
-  filterChipActive: { borderColor: theme.accent, backgroundColor: theme.accentSoft },
-  filterText: { color: theme.muted, fontSize: 12, fontWeight: '500' },
-  filterTextActive: { color: theme.accent, fontWeight: '600' },
-  list: { paddingHorizontal: 12, paddingBottom: 24 },
+  disabled: { opacity: 0.6 },
   row: {
-    flexDirection: 'row', alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border,
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderBottomWidth: 1, borderBottomColor: theme.border,
   },
   rowMain: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 11, paddingHorizontal: 6, minHeight: 60,
+    flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12,
+    paddingVertical: 12, paddingHorizontal: 4, minHeight: 60, borderRadius: theme.radiusSmall,
   },
   rowIcon: {
-    width: 30, height: 30, borderRadius: 8, backgroundColor: theme.surface,
+    width: 36, height: 36, borderRadius: theme.radiusSmall, backgroundColor: theme.surfaceAlt,
     alignItems: 'center', justifyContent: 'center',
   },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.ok },
-  rowBody: { flex: 1, minWidth: 0 },
-  rowTitle: { color: theme.text, fontSize: 13, fontWeight: '600' },
-  rowPreview: { color: theme.muted, fontSize: 12, marginTop: 2 },
-  rowMeta: { color: theme.dim, fontSize: 11, marginTop: 2 },
-  moreButton: { width: 34, height: 40, alignItems: 'center', justifyContent: 'center' },
-  errorBox: { marginHorizontal: 16, marginBottom: 8, padding: 10, borderWidth: 1, borderColor: theme.danger, borderRadius: theme.radiusSmall },
-  errorText: { color: theme.danger, fontSize: 12 },
-  retry: { color: theme.accent, fontSize: 12, fontWeight: '600', marginTop: 6 },
-  notice: { color: theme.muted, fontSize: 11, marginHorizontal: 16, marginBottom: 8 },
-  emptyBlock: { alignItems: 'center', paddingVertical: 32, gap: 6 },
-  emptyTitle: { color: theme.muted, fontSize: 13 },
+  rowBody: { flex: 1, minWidth: 0, gap: 3 },
+  rowTitleLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 },
+  rowTitle: { color: theme.text, fontSize: 15, fontWeight: '600', flexShrink: 1 },
+  rowPreview: { color: theme.muted, fontSize: 13 },
+  rowMeta: { color: theme.dim, fontSize: 12 },
+  notice: { color: theme.ok, fontSize: 13, marginHorizontal: 16, marginBottom: 8 },
   loadMore: {
-    alignSelf: 'center', marginTop: 14, paddingHorizontal: 16, paddingVertical: 8,
+    alignSelf: 'center', justifyContent: 'center', minHeight: 48, marginTop: 14, paddingHorizontal: 16, paddingVertical: 8,
     borderRadius: theme.radiusSmall, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
   },
   loadMoreText: { color: theme.text, fontSize: 12, fontWeight: '600' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: theme.panel, borderTopLeftRadius: 16, borderTopRightRadius: 16,
-    borderTopWidth: 1, borderColor: theme.border, padding: 16, gap: 10,
+    borderTopWidth: 1, borderColor: theme.border, flexShrink: 1, flexGrow: 0,
   },
+  sheetContent: { padding: 16, gap: 10 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   sheetTitle: { color: theme.text, fontSize: 15, fontWeight: '600', flex: 1 },
-  sheetError: { color: theme.danger, fontSize: 12 },
+  sheetError: { color: theme.dangerText, backgroundColor: theme.dangerSoft, padding: 12, borderRadius: theme.radiusSmall, fontSize: 13 },
   actionList: { gap: 2 },
   actionRow: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    paddingVertical: 12, paddingHorizontal: 6, borderRadius: theme.radiusSmall,
+    paddingVertical: 12, paddingHorizontal: 6, borderRadius: theme.radiusSmall, minHeight: 48,
   },
-  actionText: { color: theme.text, fontSize: 14, fontWeight: '500' },
+  actionText: { color: theme.text, fontSize: 14, fontWeight: '500', flexShrink: 1 },
   subPane: { gap: 10, paddingTop: 4 },
   sheetInput: {
     borderWidth: 1, borderColor: theme.border, borderRadius: theme.radiusSmall,
-    backgroundColor: theme.surface, color: theme.text, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14,
+    backgroundColor: theme.surface, color: theme.text, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, minHeight: 48,
   },
-  sheetActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  sheetActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
   secondaryBtn: {
-    paddingHorizontal: 14, minHeight: 36, borderRadius: theme.radiusSmall,
+    paddingHorizontal: 14, minHeight: 48, borderRadius: theme.radiusSmall,
     borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
     alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start',
   },
   secondaryText: { color: theme.text, fontSize: 13, fontWeight: '500' },
   folderOption: {
     flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10,
-    borderRadius: theme.radiusSmall, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface,
+    borderRadius: theme.radiusSmall, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, minHeight: 48,
   },
   folderName: { color: theme.text, fontSize: 13, fontWeight: '600' },
   folderPath: { color: theme.dim, fontSize: 11, marginTop: 2 },
   confirmCopy: { color: theme.text, fontSize: 13, lineHeight: 19 },
   dangerBtn: {
-    paddingHorizontal: 14, minHeight: 36, borderRadius: theme.radiusSmall,
+    paddingHorizontal: 14, minHeight: 48, borderRadius: theme.radiusSmall,
     backgroundColor: theme.danger, alignItems: 'center', justifyContent: 'center',
   },
   dangerText: { color: theme.bg, fontSize: 13, fontWeight: '700' },

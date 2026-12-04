@@ -124,6 +124,19 @@ function firstLine(value: string | undefined, maxLen = 110): string | undefined 
   return line.length > maxLen ? `${line.slice(0, maxLen - 1)}…` : line;
 }
 
+function milestoneLine(value: string | undefined): string | undefined {
+  if (!value?.trimStart().startsWith('{')) return firstLine(value);
+  try {
+    const parsed = JSON.parse(value);
+    const detail = [parsed.description, parsed.message, parsed.summary]
+      .find((field) => typeof field === 'string' && field.trim());
+    return firstLine(detail || (parsed.error ? String(parsed.error) : undefined));
+  } catch {
+    // Tool output can arrive before the JSON object is complete.
+    return undefined;
+  }
+}
+
 export function describeSkillOrMemoryTool(meta: ToolMeta | undefined, lang: Language): ActivityMeta | null {
   if (!meta) return null;
   const toolName = meta.name.toLowerCase().trim();
@@ -136,7 +149,9 @@ export function describeSkillOrMemoryTool(meta: ToolMeta | undefined, lang: Lang
   const running = meta.status === 'running';
   const errored = meta.status === 'error';
   const tone: ActivityMeta['tone'] = errored ? 'error' : running ? 'info' : 'ok';
-  const summaryDetail = firstLine(meta.summary || meta.detail);
+  const summaryDetail = meta.summary?.trimStart().startsWith('{')
+    ? milestoneLine(meta.summary) ?? milestoneLine(meta.detail)
+    : milestoneLine(meta.summary || meta.detail);
 
   if (toolName === 'skill_manage' || toolName === 'skills_manage') {
     const labelName = argName || category || meta.context;
