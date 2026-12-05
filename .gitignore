@@ -48,6 +48,7 @@ remote-bridge.stop
 *.mobileprovision
 
 # Editor, IDE, OS & TypeScript noise
+**/.wrangler/
 .claude/
 .DS_Store
 Thumbs.db

@@ -22,7 +22,7 @@
 - **In-App Update Notifications & One-Tap Install**: Automatically checks [GitHub Releases](https://github.com/rakasyau/hermes-remote/releases/latest) on launch (and on demand via **Check update**), shows release notes, streams the new `.apk` with live progress, and launches Android's package installer automatically.
 - **One-Time Permanent Pairing**: Connect once via **QR Code**, **8-character LAN / USB code**, **15/18-character cross-network code**, or `hermesremote://pair?...` deep link. Credentials persist across PC and phone restarts (`remote-bridge.json` + `SecureStore`).
 - **Multi-Network Failover, Cross-Network E2EE Relay & Auto-Reconnect**: Automatically probes and races `Wi-Fi LAN`, `Tailscale IP / MagicDNS`, `Public Tunnel`, `E2EE Relay` (`wss://`), and USB (`adb reverse`), keeps idle WebSockets alive with scheduled `gateway.ping` + WS ping/pong heartbeats, recovers immediately on Wi-Fi / cellular / VPN network switches, uses uncapped jittered foreground retry + incremental `session.events.since` replay, and falls back to `hostId` subnet rediscovery if your PC's DHCP IP changes.
-- **Zero-Knowledge Outbound Relay (`apps/relay/`)**: Optional `hermes-relay-v1` rendezvous relay (deployable on **Cloudflare Workers + SQLite Durable Objects** free tier or self-hosted **Node.js / Docker**) with client-to-host **AES-256-GCM E2EE** derived via HKDF-SHA256 from your pairing token so the relay only forwards opaque ciphertexts.
+- **Zero-Knowledge Outbound Relay (`apps/relay/`)**: Out-of-the-box `hermes-relay-v1` cross-network connectivity via the built-in Cloudflare Workers + SQLite Durable Objects default relay (with client-to-host **AES-256-GCM E2EE** derived via HKDF-SHA256 from your pairing token so the relay only forwards opaque ciphertexts), or self-host your own relay / disable anytime with `hermes remote relay off`.
 - **Native Android Notifications & Deep Links**: Sends local Android notifications when a background run finishes (`process_done`) or when Hermes needs user input (`input_needed`), opening directly into the target session via `hermesremote://session/...`.
 - **Interactive Hermes Prompts While Working**: Displays and submits single-select, multi-select, sequential `clarify` questions, custom answers, `approval`, and secret/vault prompts directly in the session view.
 - **Full Hermes Workspace Parity**:
@@ -40,7 +40,7 @@
 
 ### 1. Install the Android App
 
-1. Download **`Hermes-Remote-v0.5.0.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
+1. Download **`Hermes-Remote-v0.5.1.apk`** from [**GitHub Releases (Latest)**](https://github.com/rakasyau/hermes-remote/releases/latest) and install it on your Android phone.
 2. When a newer release is published in the future, Hermes Remote notifies you inside the app — tap **Update now** (**Update sekarang**) to download and install automatically.
 
 ### 2. Install & Pair the Standalone Plugin on Your Computer
@@ -69,16 +69,24 @@ hermes remote autostart on
 
 Or click **Enable auto-start** inside the **Hermes Remote** panel in Hermes Desktop.
 
-### 5. *(Optional)* Connect Over Different Networks Without Tailscale (`E2EE Relay`)
+### 5. Connect Over Different Networks Without Tailscale (`E2EE Relay`)
 
-Deploy the zero-knowledge relay from [`apps/relay/`](apps/relay/README.md) (either free on **Cloudflare Workers + Durable Objects** or via **Node.js / Docker** on a VPS), then register its URL on your PC:
+Cross-network access is enabled automatically out of the box using the built-in zero-knowledge relay (`AES-256-GCM` end-to-end encrypted between your phone and PC) — no Tailscale setup or self-deployment is required. Every RPC frame and `/api/host/file` payload stays opaque to the relay.
+
+Want to use your own relay or disable relay access completely?
 
 ```bash
+# Optional: point to your own Cloudflare Worker / Node.js / Docker relay from apps/relay/
 hermes remote relay wss://your-relay.workers.dev
+
+# Optional: disable relay connections (LAN / Tailscale / USB only)
+hermes remote relay off
+
+# Refresh pairing QR/links after changing relay settings
 hermes remote pair
 ```
 
-The bridge opens a persistent outbound `wss://` connection to your relay and embeds `&relay=...` in the QR code / cross-network pairing code. All RPC frames and bridge HTTP file requests are encrypted end-to-end (`AES-256-GCM`) between phone and PC. Disable anytime with `hermes remote relay off`.
+The bridge opens a persistent outbound `wss://` connection to the active relay and embeds `&relay=...` in the QR code / pairing deep link. All RPC frames and bridge HTTP file requests are encrypted end-to-end (`AES-256-GCM`) between phone and PC.
 
 Platform startup targets:
 - **Windows**: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Hermes_Remote_Bridge.vbs` + `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\HermesRemoteBridge`
@@ -201,7 +209,7 @@ npm run smoke:bridge
 **Hermes Remote** adalah aplikasi mobile pendamping (**Android**) dan plugin standalone untuk mengontrol **Hermes Desktop & Gateway** dari HP Anda dengan **pairing sekali selamanya**, pratinjau gambar inline & *lightbox*, tombol cepat **Ke bawah / Pesan baru** pada setiap sesi, serta **notifikasi & instalasi pembaruan otomatis** langsung dari dalam aplikasi.
 
 ### Cara Pakai (Tanpa Clone Repo & Tanpa Build Manual)
-1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.5.0.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya. Versi terbaru juga menghadirkan *keepalive* `gateway.ping`, pemulihan cepat saat pindah jaringan (Wi-Fi/seluler/VPN), balapan rute cepat ke host, serta opsi **Relay E2EE** (`Cloudflare Workers` / `Node.js` / `Docker`) agar bisa terhubung lintas jaringan tanpa membuka port.
+1. **Pasang APK di HP**: Unduh **`Hermes-Remote-v0.5.1.apk`** dari [**GitHub Releases (Terbaru)**](https://github.com/rakasyau/hermes-remote/releases/latest) dan pasang di HP Android. Jika ke depan ada versi baru, pemberitahuan update akan muncul otomatis di aplikasi — cukup ketuk **Update sekarang** untuk mengunduh dan memasangnya. Versi terbaru sudah mendukung **Relay E2EE otomatis siap pakai** (`AES-256-GCM` end-to-end encrypted di atas Cloudflare Workers) sehingga Anda bisa terhubung lintas jaringan tanpa harus membuka port atau setup relay sendiri (tetap bisa di-self-host atau dimatikan lewat `hermes remote relay off`).
 2. **Pasang Plugin di Komputer (1 Langkah)**:
    ```bash
    hermes plugins install rakasyau/hermes-remote/plugins/hermes-remote --enable

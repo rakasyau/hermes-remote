@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createReconnectScheduler, subscribeToNetworkRecovery } from '../reconnect.ts';
+import { createReconnectScheduler, createWifiHostDiscovery, subscribeToNetworkRecovery } from '../reconnect.ts';
 import { RpcSocket, type RpcFrame, type RpcTransport } from '../rpc.ts';
 
 function rpcPair() {
@@ -199,4 +199,41 @@ test('a Wi-Fi to cellular or VPN change cancels waiting and recovers immediately
   assert.equal(attempts, 4);
   await Promise.resolve();
   retries.reset();
+});
+
+test('host discovery skips cellular and shares one Wi-Fi scan across callers', async (t) => {
+  let type = 'CELLULAR';
+  let addressReads = 0;
+  let scans = 0;
+  const started = Promise.withResolvers<void>();
+  const health = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === 'http://192.168.88.2:8765/health') {
+      scans += 1;
+      started.resolve();
+      return health.promise;
+    }
+    return new Response(null, { status: 404 });
+  });
+  const discover = createWifiHostDiscovery(async () => ({
+    NetworkStateType: { WIFI: 'WIFI' },
+    getNetworkStateAsync: async () => ({ type, isConnected: true }),
+    getIpAddressAsync: async () => { addressReads += 1; return '192.168.88.1'; },
+    addNetworkStateListener: () => ({ remove() {} }),
+  }));
+
+  assert.equal(await discover('host', 8765), null);
+  assert.equal(addressReads, 0);
+
+  type = 'WIFI';
+  const caller = new AbortController();
+  const cancelled = discover('host', 8765, caller.signal);
+  const pending = discover('host', 8765);
+  await started.promise;
+  caller.abort();
+  assert.equal(await cancelled, null);
+  health.resolve(Response.json({ service: 'hermes-remote-bridge', hostId: 'host' }));
+  assert.equal((await pending)?.origin, 'http://192.168.88.2:8765');
+  assert.equal(addressReads, 1);
+  assert.equal(scans, 1);
 });

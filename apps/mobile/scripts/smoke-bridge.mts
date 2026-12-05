@@ -22,7 +22,7 @@ import type { GatewayConfig } from '../src/lib/hermes/types.ts';
 import { startBridge } from './lan-bridge.mts';
 
 const TOKEN = 'test-bridge-secret-token';
-const bridge = await startBridge({ host: '127.0.0.1', port: 0, token: TOKEN });
+const bridge = await startBridge({ host: '127.0.0.1', port: 0, token: TOKEN, clearRelayUrl: true });
 const url = `http://127.0.0.1:${bridge.port}`;
 
 try {

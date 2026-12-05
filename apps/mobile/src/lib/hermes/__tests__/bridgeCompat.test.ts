@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,12 +11,15 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { loadOrCreateBridgeState, revokeRelayHost, startBridge } from '../../../../scripts/lan-bridge.mts';
 import { connectRemote, PROTOCOL, TICKET_PREFIX } from '../connect.ts';
 import { deriveRelayKeys, E2EESession } from '../e2ee.ts';
+import { DEFAULT_RELAY_URL } from '../relayClient.ts';
 
 function withIsolatedHermesEnv<T>(tmpDir: string, fn: () => Promise<T> | T): Promise<T> {
   const oldHome = process.env.HERMES_HOME;
   const oldRelay = process.env.HERMES_RELAY_URL;
+  const oldDefaultRelay = process.env.HERMES_DEFAULT_RELAY_URL;
   process.env.HERMES_HOME = tmpDir;
   delete process.env.HERMES_RELAY_URL;
+  delete process.env.HERMES_DEFAULT_RELAY_URL;
   return Promise.resolve()
     .then(fn)
     .finally(() => {
@@ -22,6 +27,8 @@ function withIsolatedHermesEnv<T>(tmpDir: string, fn: () => Promise<T> | T): Pro
       else process.env.HERMES_HOME = oldHome;
       if (oldRelay === undefined) delete process.env.HERMES_RELAY_URL;
       else process.env.HERMES_RELAY_URL = oldRelay;
+      if (oldDefaultRelay === undefined) delete process.env.HERMES_DEFAULT_RELAY_URL;
+      else process.env.HERMES_DEFAULT_RELAY_URL = oldDefaultRelay;
     });
 }
 
@@ -194,6 +201,11 @@ test('/pair-local only serves loopback Host values and rejects all forwarding he
     }).on('error', reject);
   });
   try {
+    const endpoints = await fetch(`http://127.0.0.1:${bridge.port}/api/auth/endpoints`, {
+      headers: { authorization: 'Bearer pair-local-test-token' },
+    });
+    assert.equal(endpoints.status, 200);
+    assert.equal((await endpoints.json()).relayUrl, null);
     for (const host of ['127.0.0.1:' + bridge.port, 'localhost', '[::1]:8765']) {
       assert.equal(await request({ host }), 200, host);
     }
@@ -213,32 +225,104 @@ test('/pair-local only serves loopback Host values and rejects all forwarding he
   }
 });
 
-test('relay configuration persists, normalizes, rotates credentials, and can override an environment URL', () => {
+test('relay defaults, overrides, credential rotation and opt-out persist as expected', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-relay-state-'));
-  const oldHome = process.env.HERMES_HOME;
-  const oldRelay = process.env.HERMES_RELAY_URL;
-  process.env.HERMES_HOME = tmpDir;
-  process.env.HERMES_RELAY_URL = 'https://relay.example.com/';
   try {
-    fs.writeFileSync(path.join(tmpDir, 'remote-bridge.json'), JSON.stringify({
-      hostId: 'relay-test-host', token: 'relay-test-state-token', pairSecret: 'ABCDEFGH',
-    }));
-    const first = loadOrCreateBridgeState();
-    assert.equal(first.relayUrl, 'https://relay.example.com');
-    assert.match(first.relayHostSecret || '', /^[a-f0-9]{64}$/);
-    assert.deepEqual(loadOrCreateBridgeState(), first);
-    const rotated = loadOrCreateBridgeState({ newToken: true });
-    assert.notEqual(rotated.relayHostSecret, first.relayHostSecret);
-    assert.notEqual(rotated.token, first.token);
-    assert.notEqual(rotated.hostId, first.hostId);
-    loadOrCreateBridgeState({ clearRelayUrl: true });
-    assert.equal(loadOrCreateBridgeState().relayUrl, undefined);
-    assert.equal(loadOrCreateBridgeState({ relayUrl: 'ws://127.0.0.1:12345/' }).relayUrl, 'ws://127.0.0.1:12345');
+    await withIsolatedHermesEnv(tmpDir, () => {
+      const stateFile = path.join(tmpDir, 'remote-bridge.json');
+      const seedState = () => fs.writeFileSync(stateFile, JSON.stringify({
+        hostId: 'relay-test-host', token: 'relay-test-state-token', pairSecret: 'ABCDEFGH',
+      }));
+      seedState();
+      assert.equal(loadOrCreateBridgeState().relayUrl, DEFAULT_RELAY_URL ? new URL(DEFAULT_RELAY_URL).origin : undefined);
+
+      seedState();
+      process.env.HERMES_DEFAULT_RELAY_URL = ' https://default.example.com/ ';
+      assert.equal(loadOrCreateBridgeState().relayUrl, 'https://default.example.com');
+
+      seedState();
+      process.env.HERMES_RELAY_URL = 'https://relay.example.com/';
+      const first = loadOrCreateBridgeState();
+      assert.equal(first.relayUrl, 'https://relay.example.com');
+      assert.match(first.relayHostSecret || '', /^[a-f0-9]{64}$/);
+      process.env.HERMES_RELAY_URL = 'https://changed.example.com';
+      assert.deepEqual(loadOrCreateBridgeState(), first);
+      const rotated = loadOrCreateBridgeState({ newToken: true });
+      assert.notEqual(rotated.relayHostSecret, first.relayHostSecret);
+      assert.notEqual(rotated.token, first.token);
+      assert.notEqual(rotated.hostId, first.hostId);
+
+      loadOrCreateBridgeState({ clearRelayUrl: true });
+      const disabled = loadOrCreateBridgeState();
+      assert.equal(disabled.relayDisabled, true);
+      assert.equal(disabled.relayUrl, undefined);
+      const overridden = loadOrCreateBridgeState({ relayUrl: 'ws://127.0.0.1:12345/' });
+      assert.equal(overridden.relayUrl, 'ws://127.0.0.1:12345');
+      assert.equal(overridden.relayDisabled, undefined);
+      assert.deepEqual(loadOrCreateBridgeState(), overridden);
+    });
   } finally {
-    if (oldHome === undefined) delete process.env.HERMES_HOME;
-    else process.env.HERMES_HOME = oldHome;
-    if (oldRelay === undefined) delete process.env.HERMES_RELAY_URL;
-    else process.env.HERMES_RELAY_URL = oldRelay;
+    cleanupTmpDir(tmpDir);
+  }
+});
+
+test('endpoint sync returns during a Tailscale probe and picks up Tailscale after startup', { timeout: 5000 }, async (t) => {
+  type ProbeCallback = (error: Error | null, stdout: string) => void;
+  const probes: { args: string[]; callback: ProbeCallback }[] = [];
+  const originalExecFile = childProcess.execFile;
+  const mock = t.mock.method(childProcess, 'execFile', (...args: unknown[]) => {
+    if (typeof args[0] === 'string' && /^tailscale(\.exe)?$/i.test(path.basename(args[0]))) {
+      probes.push({ args: args[1] as string[], callback: args[3] as ProbeCallback });
+      return;
+    }
+    return Reflect.apply(originalExecFile, childProcess, args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-tailscale-'));
+  const token = 'tailscale-test-token';
+  try {
+    await withIsolatedHermesEnv(tmpDir, async () => {
+      const bridge = await startBridge({ port: 0, token, hermesBin: 'missing-hermes-bin', clearRelayUrl: true });
+      const getEndpoints = async () => {
+        const res = await fetch(`http://127.0.0.1:${bridge.port}/api/auth/endpoints`, {
+          headers: { authorization: 'Bearer ' + token },
+        });
+        assert.equal(res.status, 200);
+        return (await res.json()).urls as string[];
+      };
+      try {
+        const magicDns = `http://example.ts.net:${bridge.port}`;
+        assert.deepEqual(probes.map((probe) => probe.args), [['status', '--json']]);
+        assert.ok(!(await getEndpoints()).includes(magicDns));
+        assert.ok(!(await getEndpoints()).includes(magicDns));
+        assert.equal(probes.length, 1);
+        const self = { DNSName: 'example.ts.net.' };
+        probes[0].callback(null, JSON.stringify({ BackendState: 'Stopped', Self: self }));
+        await new Promise(setImmediate);
+
+        t.mock.timers.tick(5000);
+        assert.deepEqual(probes[1].args, ['status', '--json']);
+        probes[1].callback(null, JSON.stringify({ BackendState: 'Running', Self: self }));
+        await new Promise(setImmediate);
+        assert.deepEqual(probes[2].args, ['funnel', 'status', '--json']);
+        probes[2].callback(new Error('Funnel is unavailable'), '');
+        await new Promise(setImmediate);
+        assert.deepEqual(probes[3].args, ['serve', 'status', '--json']);
+        probes[3].callback(null, `http://127.0.0.1:${bridge.port}`);
+        await new Promise(setImmediate);
+
+        const urls = await getEndpoints();
+        assert.ok(urls.includes(magicDns));
+        assert.ok(urls.includes('https://example.ts.net'));
+        assert.equal(probes.length, 4);
+      } finally {
+        await bridge.close();
+      }
+    });
+  } finally {
     cleanupTmpDir(tmpDir);
   }
 });
@@ -313,8 +397,9 @@ test('outbound relay authenticates and tunnels E2EE RPC and bridge HTTP', { time
     assert.equal(endpoints.status, 200);
     assert.equal(endpoints.id, 'endpoints');
     assert.equal(endpoints.headers['content-type'], 'application/json');
-    assert.equal(Buffer.from(endpoints.bodyBase64, 'base64').toString(),
-      await (await fetch(directBase + '/api/auth/endpoints', { headers: auth })).text());
+    const endpointsJson = JSON.parse(Buffer.from(endpoints.bodyBase64, 'base64').toString());
+    assert.equal(endpointsJson.relayUrl, urlFor(relay));
+    assert.deepEqual(endpointsJson, await (await fetch(directBase + '/api/auth/endpoints', { headers: auth })).json());
     assert.equal((await requestHttp('traversal', 'POST', '/api/host/mkdir', auth, { parent: tmpDir, name: '../escape' })).status, 400);
     assert.equal((await requestHttp('bad-upload', 'POST', '/api/host/upload', auth, { name: '..' })).status, 400);
     assert.equal((await requestHttp('mkdir', 'POST', '/api/host/mkdir', auth, { parent: tmpDir, name: 'phone' })).status, 200);
@@ -337,6 +422,8 @@ test('outbound relay authenticates and tunnels E2EE RPC and bridge HTTP', { time
     const denied = await exchange({ ch: 'rpc', op: 'open', token: 'bad-token' });
     assert.equal(denied.op, 'error');
     assert.equal(denied.status, 401);
+    assert.deepEqual(await exchange({ ch: 'rpc', op: 'frame', data: 'stale frame' }),
+      { ch: 'rpc', op: 'closed', code: 1006, reason: 'RPC session is not open' });
     const upstream = once(gateway, 'connection');
     assert.deepEqual(await exchange({ ch: 'rpc', op: 'open', token }), { ch: 'rpc', op: 'opened' });
     const [gatewaySocket, upgrade] = await upstream as [WebSocket, http.IncomingMessage];

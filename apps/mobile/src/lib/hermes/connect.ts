@@ -176,9 +176,11 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
-    if (controller.signal.aborted) throw new Error(`gateway tidak menjawab dalam ${Math.round(timeoutMs / 1000)} detik (${url})`);
+    if (signal?.aborted) throw new Error(`Gateway request aborted (${url})`);
+    if (controller.signal.aborted) throw new Error(`Gateway request timed out after ${timeoutMs} ms (${url})`);
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`tidak bisa menghubungi ${url}: ${message}`);
+    const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : '';
+    throw new Error(`tidak bisa menghubungi ${url}: ${message}${cause}`);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);
@@ -300,16 +302,24 @@ export async function discoverAndRedeemLanCode(
   throw lastErr || new Error('Kode pairing tidak cocok dengan bridge mana pun di jaringan lokal');
 }
 
-export type ProbeResult = HostStatus & {
+type EndpointDetails = {
   syncedUrls?: string[];
-  syncedName?: string;
+  syncedRelayUrl?: string | null;
   syncedHostId?: string;
-  endpointSync?: Promise<string[] | undefined>;
 };
+
+type EndpointSync = EndpointDetails & {
+  endpointSync?: Promise<string[] | undefined>;
+  endpointDetails?: Promise<EndpointDetails | undefined>;
+};
+
+export type ProbeResult = HostStatus & EndpointSync & { syncedName?: string };
 
 type Route = { url: string; via: NetworkVia };
 const ROUTE_STAGGER_MS = 150;
-const ATTEMPT_BUDGET_MS = 8000;
+const ATTEMPT_BUDGET_MS = 15_000;
+const CONNECT_BUDGET_MS = 18_000;
+const HEALTH_BUDGET_MS = 4500;
 
 export function directGatewayUrls(config: GatewayConfig): string[] {
   let relayUrl: string | undefined;
@@ -318,10 +328,20 @@ export function directGatewayUrls(config: GatewayConfig): string[] {
     .filter((url) => new URL(url).origin !== relayUrl && classifyUrl(url) !== 'relay');
 }
 
-export function mergeGatewayEndpoints(config: GatewayConfig, activeUrl?: string, syncedUrls?: string[]): GatewayConfig {
+export function mergeGatewayEndpoints(
+  config: GatewayConfig,
+  activeUrl?: string,
+  syncedUrls?: string[],
+  syncedRelayUrl?: string | null,
+): GatewayConfig {
   const routes = directGatewayUrls(config).filter((url) => !syncedUrls || classifyUrl(url) !== 'lan');
   const urls = directGatewayUrls({ ...config, baseUrl: activeUrl ?? '', urls: [...(syncedUrls ?? []), ...routes] });
-  return { ...config, baseUrl: urls[0] ?? config.relayUrl ?? config.baseUrl, urls };
+  const next = { ...config, urls };
+  if (syncedRelayUrl === null) delete next.relayUrl;
+  else if (syncedRelayUrl) next.relayUrl = syncedRelayUrl;
+  next.urls = directGatewayUrls({ ...next, baseUrl: '' });
+  next.baseUrl = next.urls[0] ?? next.relayUrl ?? '';
+  return next;
 }
 
 function gatewayRoutes(config: GatewayConfig, token: string | null): Route[] {
@@ -330,6 +350,13 @@ function gatewayRoutes(config: GatewayConfig, token: string | null): Route[] {
     try { routes.push({ url: normalizeRelayUrl(config.relayUrl), via: 'relay' }); } catch { /* other routes can still work */ }
   }
   return routes;
+}
+
+function routeErrorPriority(error: Error, route: Route): number {
+  const remote = route.via === 'local' ? 0 : 1;
+  if (/wrong host|ws-ticket ditolak|unauthorized|certificate|TLS|SSL|relay closed \(44\d\d\)/i.test(error.message)) return 4 + remote;
+  if (/timed out|host is offline|bridge health check failed/i.test(error.message)) return 2 + remote;
+  return remote;
 }
 
 function raceRoutes<T>(
@@ -345,7 +372,7 @@ function raceRoutes<T>(
     const hasNearbyRoute = routes.some(({ via }) => via === 'lan' || via === 'local');
     const controllers = routes.map(() => new AbortController());
     const timers: ReturnType<typeof setTimeout>[] = [];
-    const failures: unknown[] = [];
+    let failure: { error: Error; priority: number } | undefined;
     let remaining = routes.length;
     let finished = false;
     const stop = (winner = -1) => {
@@ -368,7 +395,20 @@ function raceRoutes<T>(
       const controller = controllers[index];
       const start = () => {
         const timeoutMs = Math.min(ATTEMPT_BUDGET_MS, Math.max(1, budgetMs - (Date.now() - startedAt)));
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        const fail = (cause: unknown) => {
+          if (finished || controller.signal.aborted) return;
+          const error = cause instanceof Error ? cause : new Error(String(cause));
+          const priority = routeErrorPriority(error, route);
+          if (!failure || priority > failure.priority) failure = { error, priority };
+          if (--remaining === 0) {
+            stop();
+            reject(failure.error);
+          }
+        };
+        const timer = setTimeout(() => {
+          fail(new Error(`Gateway route timed out (${route.url})`));
+          controller.abort();
+        }, timeoutMs);
         timers.push(timer);
         void attempt(route, timeoutMs, controller.signal).then((result) => {
           if (finished || controller.signal.aborted) {
@@ -377,15 +417,7 @@ function raceRoutes<T>(
           }
           stop(index);
           resolve(result);
-        }).catch((error) => {
-          if (finished) return;
-          failures[index] = error;
-          remaining -= 1;
-          if (remaining === 0) {
-            stop();
-            reject(failures.find(Boolean) ?? new Error('Gagal terhubung ke semua jalur gateway'));
-          }
-        }).finally(() => clearTimeout(timer));
+        }).catch(fail).finally(() => clearTimeout(timer));
       };
       if (hasNearbyRoute && route.via !== 'lan' && route.via !== 'local') {
         timers.push(setTimeout(start, Math.min(ROUTE_STAGGER_MS, Math.floor(budgetMs / 2))));
@@ -402,6 +434,7 @@ type BridgeHealth = {
   name?: string;
   hermesActive?: boolean;
   hermesChecking?: boolean;
+  relayUrl?: unknown;
 };
 
 function knownHostId(config: GatewayConfig): string | undefined {
@@ -409,7 +442,7 @@ function knownHostId(config: GatewayConfig): string | undefined {
   return /^https?:\/\//i.test(config.hostId ?? '') ? undefined : config.hostId;
 }
 
-async function readBridgeHealth(origin: string, hostId: string | undefined, timeoutMs: number, signal: AbortSignal) {
+async function readBridgeHealth(origin: string, hostId: string | undefined, timeoutMs: number, signal?: AbortSignal) {
   const response = await fetchWithTimeout(`${origin}/health`, {}, timeoutMs, signal);
   const data = await response.json().catch(() => null) as BridgeHealth | null;
   if (!response.ok || data?.service !== 'hermes-remote-bridge') {
@@ -428,13 +461,20 @@ export function findDirectGatewayRoute(config: GatewayConfig, timeoutMs = 1800):
   });
 }
 
-function syncEndpoints(config: GatewayConfig, token: string | null, origin: string, relayClient?: RelayClientConnection) {
-  if (!token && config.authMode !== 'none') return undefined;
-  return (async () => {
+function parseSyncedRelayUrl(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value === 'string' && value.trim()) {
+    try { return normalizeRelayUrl(value); } catch { /* ignore invalid relay metadata */ }
+  }
+}
+
+function syncEndpoints(config: GatewayConfig, token: string | null, origin: string, relayClient?: RelayClientConnection): EndpointSync {
+  if (!token && config.authMode !== 'none') return {};
+  const endpointDetails = (async (): Promise<EndpointDetails | undefined> => {
     try {
       const headers = buildAuthHeaders(config.authMode, token);
       const path = '/api/auth/endpoints';
-      let data: { urls?: string[]; hostId?: string };
+      let data: { urls?: unknown; hostId?: unknown; relayUrl?: unknown };
       if (relayClient) {
         const res = await relayClient.httpRequest({ method: 'GET', path, headers, timeoutMs: 1500 });
         if (res.status !== 200) return undefined;
@@ -444,17 +484,24 @@ function syncEndpoints(config: GatewayConfig, token: string | null, origin: stri
         if (!res.ok) return undefined;
         data = await res.json();
       }
-      if (data.hostId && knownHostId(config) && data.hostId !== config.hostId) return undefined;
-      if (Array.isArray(data?.urls)) return uniqueUrls(data.urls.filter((url) => typeof url === 'string'));
+      if (!data || typeof data !== 'object') return;
+      const hostId = typeof data.hostId === 'string' ? data.hostId.trim() : '';
+      if (hostId && knownHostId(config) && hostId !== config.hostId) return;
+      return {
+        syncedUrls: Array.isArray(data.urls) ? uniqueUrls(data.urls.filter((url) => typeof url === 'string')) : undefined,
+        syncedRelayUrl: parseSyncedRelayUrl(data.relayUrl),
+        syncedHostId: hostId || undefined,
+      };
     } catch { /* endpoint sync is optional */ }
   })();
+  return { endpointDetails, endpointSync: endpointDetails.then((details) => details?.syncedUrls) };
 }
 
 /** Probe candidate routes without waiting for endpoint discovery. */
 export async function probeHost(
   config: GatewayConfig,
   token: string | null,
-  timeoutMs = 3500,
+  timeoutMs = 5500,
 ): Promise<ProbeResult> {
   if (config.kind === 'local') return { state: config.ticket ? 'online' : 'offline', via: 'local', checkedAt: Date.now() };
   try {
@@ -488,7 +535,7 @@ export async function probeHost(
         syncedHostId: health?.hostId,
       };
     });
-    if (result.via !== 'relay' && result.activeUrl) result.endpointSync = syncEndpoints(config, token, result.activeUrl);
+    if (result.via !== 'relay' && result.activeUrl) Object.assign(result, syncEndpoints(config, token, result.activeUrl));
     return result;
   } catch {
     return { state: 'offline', checkedAt: Date.now(), detail: 'Tidak terjangkau' };
@@ -553,6 +600,7 @@ export async function discoverHostById(
         return null;
       }),
     );
+    if (signal?.aborted) return null;
     for (const r of results) {
       if (r.status === 'fulfilled' && r.value) return r.value;
     }
@@ -585,20 +633,18 @@ export async function connectRemote(
   return RpcSocket.connect(toWsUrl(origin), [PROTOCOL, ticketProtocol(payload.ticket)], remaining, signal);
 }
 
-export type SmartConnection = {
+export type SmartConnection = EndpointSync & {
   socket: RpcSocket;
   activeUrl: string;
   via: NetworkVia;
   relayClient?: RelayClientConnection;
-  syncedUrls?: string[];
-  endpointSync?: Promise<string[] | undefined>;
 };
 
 /** Race verified direct and relay routes with a short head start for the local network. */
 export async function connectSmartRemote(
   config: GatewayConfig,
   token: string | null,
-  timeoutMs = 12_000,
+  timeoutMs = CONNECT_BUDGET_MS,
   signal?: AbortSignal,
 ): Promise<SmartConnection> {
   const result = await raceRoutes<SmartConnection>(gatewayRoutes(config, token), timeoutMs, async ({ url, via }, limit, signal) => {
@@ -619,7 +665,7 @@ export async function connectSmartRemote(
       }
     }
     const hostId = knownHostId(config);
-    if (hostId) await readBridgeHealth(url, hostId, remaining(), signal);
+    if (hostId) await readBridgeHealth(url, hostId, Math.min(HEALTH_BUDGET_MS, remaining()), signal);
     const socket = await connectRemote(url, config.authMode, token, remaining(), signal);
     return { socket, activeUrl: url, via };
   }, ({ socket, relayClient }) => {
@@ -639,20 +685,36 @@ export async function connectSmartRemote(
       if (getActiveRelayClient(config.id) !== relay) relay.close();
     });
   }
-  result.endpointSync = syncEndpoints(config, token, result.activeUrl, result.relayClient);
-  return result;
+  return { ...result, ...syncEndpoints(config, token, result.activeUrl, result.relayClient) };
 }
 
 /** Verify pairing credentials against candidate direct/relay routes without keeping a probe session open. */
 export async function testPairingConnection(
   config: GatewayConfig,
   token: string | null,
-  timeoutMs = 12_000,
-): Promise<{ activeUrl: string; syncedUrls?: string[] }> {
-  const { activeUrl, syncedUrls, socket, relayClient } = await connectSmartRemote(config, token, timeoutMs);
-  socket.close();
-  relayClient?.close();
-  return { activeUrl, syncedUrls };
+  timeoutMs = CONNECT_BUDGET_MS,
+  verifyRuntime = false,
+): Promise<EndpointDetails & { activeUrl: string; via: NetworkVia }> {
+  const { activeUrl, via, endpointDetails, socket, relayClient } = await connectSmartRemote(config, token, timeoutMs);
+  try {
+    const health = via !== 'relay' && (!knownHostId(config) || !config.relayUrl)
+      ? readBridgeHealth(activeUrl, knownHostId(config), Math.min(1500, timeoutMs)).catch(() => null)
+      : undefined;
+    if (verifyRuntime) await socket.request('runtime.describe', {}, 15_000);
+    const [details, bridge] = await Promise.all([endpointDetails, health]);
+    return {
+      activeUrl,
+      via,
+      ...details,
+      syncedHostId: details?.syncedHostId ?? (typeof bridge?.hostId === 'string' ? bridge.hostId.trim() || undefined : undefined),
+      syncedRelayUrl: details?.syncedRelayUrl === undefined
+        ? (parseSyncedRelayUrl(bridge?.relayUrl) ?? undefined)
+        : details.syncedRelayUrl,
+    };
+  } finally {
+    socket.close();
+    relayClient?.close();
+  }
 }
 
 /** Dial a gateway directly with a ticket from `hermes gateway attach --json` (same machine only). */

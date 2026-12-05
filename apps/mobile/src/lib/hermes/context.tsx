@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { uniqueUrls } from './connect';
+import { directGatewayUrls, uniqueUrls } from './connect';
 import {
   connectGateway, getActiveGatewayRoute, loadGateways, mergeGatewayEndpoints, probeGateway,
   saveGateways, setActiveGatewayRoute, setToken,
@@ -85,13 +85,21 @@ export function GatewayProvider({ children }: { children: React.ReactNode }) {
     await saved;
   }, []);
 
-  const mergeEndpoints = useCallback(async (id: string, activeUrl?: string, syncedUrls?: string[]) => {
+  const mergeEndpoints = useCallback(async (
+    id: string,
+    activeUrl?: string,
+    syncedUrls?: string[],
+    syncedRelayUrl?: string | null,
+    syncedHostId?: string,
+  ) => {
     const current = gatewaysRef.current.find((g) => g.id === id);
     if (!current) return;
     const route = getActiveGatewayRoute(id);
     const preferred = route && route.via !== 'relay' ? route.activeUrl : activeUrl;
-    const next = mergeGatewayEndpoints(current, preferred, syncedUrls);
-    if (next.baseUrl === current.baseUrl && JSON.stringify(next.urls) === JSON.stringify(current.urls)) return;
+    const next = mergeGatewayEndpoints(current, preferred, syncedUrls, syncedRelayUrl);
+    if (syncedHostId && (!current.hostId || /^https?:\/\//i.test(current.hostId))) next.hostId = syncedHostId;
+    if (next.baseUrl === current.baseUrl && next.relayUrl === current.relayUrl && next.hostId === current.hostId
+      && JSON.stringify(next.urls) === JSON.stringify(current.urls)) return;
     await commit(gatewaysRef.current.map((g) => g.id === id ? next : g));
   }, [commit]);
 
@@ -126,10 +134,11 @@ export function GatewayProvider({ children }: { children: React.ReactNode }) {
           },
         }));
         const directUrl = result.via !== 'relay' && gateway.kind === 'remote' ? result.activeUrl : undefined;
-        void Promise.resolve(result.endpointSync).then((urls) => {
-          const syncedUrls = urls ?? result.syncedUrls;
-          if (probeGeneration.current === generation && (directUrl || syncedUrls)) {
-            return mergeEndpoints(gateway.id, directUrl, syncedUrls);
+        void Promise.resolve(result.endpointDetails).then((details) => {
+          const { syncedUrls, syncedRelayUrl } = { ...result, ...details };
+          const syncedHostId = details?.syncedHostId ?? result.syncedHostId;
+          if (probeGeneration.current === generation && (directUrl || syncedUrls || syncedRelayUrl !== undefined || syncedHostId)) {
+            return mergeEndpoints(gateway.id, directUrl, syncedUrls, syncedRelayUrl, syncedHostId);
           }
         }).catch(() => {});
       }),
@@ -189,7 +198,7 @@ export function GatewayProvider({ children }: { children: React.ReactNode }) {
       : undefined;
     const effectiveId = existing?.id || config.id;
     const mergedUrls = config.kind === 'remote'
-      ? uniqueUrls([config.baseUrl, ...(config.urls || []), existing?.baseUrl, ...(existing?.urls || [])])
+      ? uniqueUrls([...directGatewayUrls(config), ...(existing ? directGatewayUrls(existing) : [])])
       : undefined;
 
     const merged: GatewayConfig = {
@@ -269,7 +278,8 @@ export function GatewayProvider({ children }: { children: React.ReactNode }) {
       // Register the attempt before a synchronous connection failure can settle it.
       await Promise.resolve();
       try {
-        const { socket, activeUrl, via, relayClient, endpointSync, syncedUrls } = await connectGateway(config, controller.signal);
+        const result = await connectGateway(config, controller.signal);
+        const { socket, activeUrl, via, relayClient, endpointDetails } = result;
         if (inflight.current.get(id)?.controller !== controller || !socket.isOpen) {
           socket.close();
           relayClient?.close();
@@ -310,9 +320,12 @@ export function GatewayProvider({ children }: { children: React.ReactNode }) {
           }
         } else {
           const directUrl = via !== 'relay' ? activeUrl : undefined;
-          if (directUrl || endpointSync || syncedUrls) {
-            void Promise.resolve(endpointSync).then((urls) => {
-              if (connections.current.get(id) === socket) return mergeEndpoints(id, directUrl, urls ?? syncedUrls);
+          if (directUrl || endpointDetails || result.syncedUrls || result.syncedRelayUrl !== undefined || result.syncedHostId) {
+            void Promise.resolve(endpointDetails).then((details) => {
+              const { syncedUrls, syncedRelayUrl, syncedHostId } = { ...result, ...details };
+              if (connections.current.get(id) === socket) {
+                return mergeEndpoints(id, directUrl, syncedUrls, syncedRelayUrl, syncedHostId);
+              }
             }).catch((e) => {
               if (connections.current.get(id) === socket) setError(String(e));
             });

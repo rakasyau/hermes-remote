@@ -19,9 +19,9 @@ import { useAppUpdate } from '../components/AppUpdateProvider';
 import { useHermesNotifications } from '../components/HermesNotificationProvider';
 import { Button, Card, Pill } from '../components/ui';
 import {
-  connectRemote,
   discoverAndRedeemLanCode,
   isLoopbackUrl,
+  mergeGatewayEndpoints,
   normalizeBaseUrl,
   parseAttachJson,
   parsePairingLink,
@@ -30,6 +30,7 @@ import {
 } from '../lib/hermes/connect';
 import { useGateways } from '../lib/hermes/context';
 import { decodePairInput } from '../lib/hermes/pairing';
+import { DEFAULT_RELAY_URL, normalizeRelayUrl } from '../lib/hermes/relayClient';
 import type { AuthMode, GatewayConfig, GatewayConnectionState, HostStatus, NetworkVia } from '../lib/hermes/types';
 import { LanguageSwitch, useI18n } from '../lib/i18n';
 import { KeyboardShiftView } from '../lib/useKeyboardInset';
@@ -80,13 +81,14 @@ function statusBadge(
   return { tone: 'danger', label: 'Offline' };
 }
 
-/** Opens a socket, asks `runtime.describe`, closes. Throws a readable error. */
-async function testRemote(baseUrl: string, authMode: AuthMode, token: string) {
-  const rpc = await connectRemote(baseUrl, authMode, token || null);
+async function wifiAddress(): Promise<string | null> {
   try {
-    await rpc.request('runtime.describe', {}, 15000);
-  } finally {
-    rpc.close();
+    const state = await Network.getNetworkStateAsync();
+    if (state.type !== Network.NetworkStateType.WIFI || state.isConnected === false) return null;
+    const ip = await Network.getIpAddressAsync();
+    return ip === '0.0.0.0' ? null : ip;
+  } catch {
+    return null;
   }
 }
 
@@ -135,6 +137,7 @@ export default function GatewaysScreen({
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [relayUrl, setRelayUrl] = useState('');
+  const [manualHostId, setManualHostId] = useState('');
   const [token, setToken] = useState('');
   const [authMode, setAuthMode] = useState<AuthMode>('bearer');
   const [attachJson, setAttachJson] = useState('');
@@ -152,6 +155,7 @@ export default function GatewaysScreen({
     setName('');
     setUrl('');
     setRelayUrl('');
+    setManualHostId('');
     setToken('');
     setAttachJson('');
     setAuthMode('bearer');
@@ -182,8 +186,9 @@ export default function GatewaysScreen({
     try {
       const pairing = parsePairingLink(value);
       if (pairing) {
-        setUrl(pairing.url);
-        if (pairing.relayUrl) setRelayUrl(pairing.relayUrl);
+        setUrl(pairing.urls[0] ?? '');
+        setRelayUrl(pairing.relayUrl ?? '');
+        setManualHostId(pairing.hostId ?? '');
         setToken(pairing.token);
         setAuthMode(pairing.auth || (pairing.token ? 'bearer' : 'none'));
         if (pairing.name && !name) setName(pairing.name);
@@ -209,32 +214,25 @@ export default function GatewaysScreen({
       if (parsedLink) {
         const mode: AuthMode = parsedLink.auth || (parsedLink.token ? 'bearer' : 'none');
         setFormHint(tx('Menguji koneksi ke komputer host…', 'Testing connection to host computer…'));
-        const { activeUrl, syncedUrls } = await testPairingConnection(
-          {
-            id: 'probe',
-            name: parsedLink.name || parsedLink.url,
-            kind: 'remote',
-            baseUrl: parsedLink.url,
-            urls: parsedLink.urls,
-            hostId: parsedLink.hostId,
-            relayUrl: parsedLink.relayUrl,
-            authMode: mode,
-          },
-          parsedLink.token || null,
+        const config: GatewayConfig = {
+          id: newId(),
+          name: parsedLink.name || parsedLink.url,
+          kind: 'remote',
+          baseUrl: parsedLink.url,
+          urls: parsedLink.urls,
+          hostId: parsedLink.hostId,
+          ...(parsedLink.relayUrl ? { relayUrl: parsedLink.relayUrl } : {}),
+          authMode: mode,
+        };
+        const verified = await testPairingConnection(config, parsedLink.token || null);
+        const paired = mergeGatewayEndpoints(
+          { ...config, hostId: verified.syncedHostId ?? config.hostId },
+          verified.via === 'relay' ? undefined : verified.activeUrl,
+          verified.syncedUrls,
+          verified.syncedRelayUrl,
         );
-        const id = await addGateway(
-          {
-            id: newId(),
-            name: parsedLink.name || activeUrl,
-            kind: 'remote',
-            baseUrl: activeUrl,
-            urls: syncedUrls?.length ? syncedUrls : parsedLink.urls,
-            hostId: parsedLink.hostId,
-            relayUrl: parsedLink.relayUrl,
-            authMode: mode,
-          },
-          parsedLink.token,
-        );
+        if (verified.syncedRelayUrl === null) paired.relayUrl = undefined;
+        const id = await addGateway(paired, parsedLink.token);
         await connect(id);
         finishHostSelection(id);
         return;
@@ -248,7 +246,7 @@ export default function GatewaysScreen({
       );
       const redeemed = decoded.kind === 'direct'
         ? await redeemPairCode(decoded.url, decoded.code)
-        : await discoverAndRedeemLanCode(decoded.code, await Network.getIpAddressAsync().catch(() => null));
+        : await discoverAndRedeemLanCode(decoded.code, await wifiAddress());
 
       const id = await addGateway(
         {
@@ -275,6 +273,7 @@ export default function GatewaysScreen({
 
   const submitManual = async (skipTest = false) => {
     setFormError(null);
+    setTestFailed(false);
     setSaving(true);
     try {
       let config: GatewayConfig;
@@ -289,28 +288,57 @@ export default function GatewaysScreen({
           ticket: parsed.ticket,
         };
       } else {
-        const clean = normalizeBaseUrl(url);
-        if (authMode !== 'none' && !token.trim()) {
+        const directUrl = url.trim() ? normalizeBaseUrl(url) : undefined;
+        const cleanRelay = relayUrl.trim() ? normalizeRelayUrl(relayUrl) : undefined;
+        const hostId = manualHostId.trim() || undefined;
+        const cleanToken = token.trim();
+        const baseUrl = directUrl ?? cleanRelay;
+        if (!baseUrl) {
+          throw new Error(tx('Isi URL gateway atau URL Relay E2EE.', 'Enter a gateway URL or an E2EE Relay URL.'));
+        }
+        if (cleanRelay && !cleanToken) {
+          throw new Error(tx('Token pairing wajib diisi untuk Relay E2EE.', 'A pairing token is required for E2EE Relay.'));
+        }
+        if (authMode !== 'none' && !cleanToken) {
           throw new Error(tx('Token wajib diisi untuk mode bearer/session', 'Token is required for bearer/session auth mode'));
         }
-        if (!skipTest) {
-          try {
-            await testRemote(clean, authMode, token.trim());
-          } catch (e) {
-            setTestFailed(true);
-            throw e;
-          }
+        const missingHostId = tx('Isi Host ID untuk memakai Relay E2EE.', 'Enter the Host ID to use E2EE Relay.');
+        if (!directUrl && !hostId) {
+          throw new Error(missingHostId);
         }
-        const cleanRelay = relayUrl.trim() ? normalizeBaseUrl(relayUrl) : undefined;
         config = {
           id: newId(),
-          name: name.trim() || clean,
+          name: name.trim() || baseUrl,
           kind: 'remote',
-          baseUrl: clean,
-          urls: [clean],
+          baseUrl,
+          urls: directUrl ? [directUrl] : [],
+          hostId,
           ...(cleanRelay ? { relayUrl: cleanRelay } : {}),
           authMode,
         };
+        if (!skipTest || cleanRelay) {
+          try {
+            const relayOnly = cleanRelay ? { ...config, baseUrl: cleanRelay, urls: [] } : undefined;
+            const verified = relayOnly && hostId
+              ? await testPairingConnection(relayOnly, cleanToken)
+              : await testPairingConnection(config, cleanToken || null, undefined, true);
+            const verifiedHostId = verified.syncedHostId ?? hostId;
+            if (relayOnly && !hostId) {
+              if (!verifiedHostId) throw new Error(missingHostId);
+              await testPairingConnection({ ...relayOnly, hostId: verifiedHostId }, cleanToken);
+            }
+            config = mergeGatewayEndpoints(
+              { ...config, hostId: verifiedHostId },
+              verified.via === 'relay' ? undefined : verified.activeUrl,
+              verified.syncedUrls,
+              verified.syncedRelayUrl,
+            );
+            if (verified.syncedRelayUrl === null) config.relayUrl = undefined;
+          } catch (e) {
+            if (!cleanRelay) setTestFailed(true);
+            throw e;
+          }
+        }
       }
       const savedId = await addGateway(config, attachJson.trim() ? undefined : token.trim());
       finishHostSelection(savedId);
@@ -468,13 +496,30 @@ export default function GatewaysScreen({
           <TextInput
             value={relayUrl}
             onChangeText={setRelayUrl}
-            placeholder="https://hermes-relay.example.workers.dev"
+            placeholder={DEFAULT_RELAY_URL || 'https://hermes-relay.example.workers.dev'}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
             placeholderTextColor={theme.dim}
             style={styles.input}
           />
+
+          <Text style={styles.fieldLabel}>{tx('Host ID (opsional)', 'Host ID (optional)')}</Text>
+          <TextInput
+            value={manualHostId}
+            onChangeText={setManualHostId}
+            placeholder="Host ID"
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholderTextColor={theme.dim}
+            style={styles.input}
+          />
+          <Text style={styles.setupNote}>
+            {tx(
+              'Isi Host ID, URL Relay, dan token untuk terhubung lewat Relay E2EE tanpa akses LAN. Jika Host ID kosong dan URL gateway berhasil, aplikasi mengambil Host ID dan URL Relay dari bridge jika tersedia.',
+              'Enter the Host ID, Relay URL, and token to connect through E2EE Relay without LAN access. If you leave Host ID blank and the gateway URL works, the app gets the Host ID and Relay URL from the bridge when available.',
+            )}
+          </Text>
 
           <Text style={styles.fieldLabel}>{tx('Metode autentikasi', 'Auth mode')}</Text>
           <View style={styles.actions}>
@@ -530,7 +575,7 @@ export default function GatewaysScreen({
               loading={saving}
               compact
             />
-            {testFailed ? (
+            {testFailed && !relayUrl.trim() ? (
               <Button
                 label={tx('Simpan tanpa tes', 'Save anyway')}
                 tone="ghost"

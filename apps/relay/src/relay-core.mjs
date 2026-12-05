@@ -213,10 +213,13 @@ export class RelayRoom {
     }
     if (socket.readyState !== OPEN) return;
 
-    this.#authenticate(socket, { role: 'host', hostId: this.hostId, authed: true });
     const previous = this.#host;
     this.#host = undefined;
-    if (previous) this.#close(previous, 4000, 'Replaced by newer host connection');
+    if (previous) {
+      this.#close(previous, 4000, 'Replaced by newer host connection');
+      this.#broadcast({ t: 'host_offline', hostId: this.hostId });
+    }
+    this.#authenticate(socket, { role: 'host', hostId: this.hostId, authed: true });
     this.#host = socket;
     if (this.#send(socket, { t: 'host_ready', hostId: this.hostId, clientCount: this.#clients.size })) {
       this.#broadcast({ t: 'host_online', hostId: this.hostId });

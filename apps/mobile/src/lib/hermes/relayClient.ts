@@ -3,6 +3,8 @@ import { startHeartbeat } from './heartbeat.ts';
 import type { RpcTransport } from './rpc.ts';
 
 export const RELAY_PROTOCOL = 'hermes-relay-v1';
+/** Default public E2EE relay URL for Option 1 zero-config cross-network UX (opt out via `hermes remote relay off`). */
+export const DEFAULT_RELAY_URL = 'https://hermes-remote-relay.rakasyauqiferdian.workers.dev';
 const OPEN = 1;
 
 let fallbackRandomBytes: ((size: number) => Promise<Uint8Array>) | undefined;
@@ -218,7 +220,9 @@ export class RelayClientConnection {
         });
         this.handshake?.resolve(this);
       } else if (this.isOpen && outer.hostId === this.hostId && (outer.t === 'host_online' || outer.t === 'host_offline')) {
-        this.setHostOnline(outer.t === 'host_online');
+        const online = outer.t === 'host_online';
+        if (online && this.hostOnline) this.rejectHostCalls(new Error('Relay host reconnected'));
+        this.setHostOnline(online);
       } else if (this.isOpen && outer.t === 'e2ee_drop' && outer.reason === 'host_offline') {
         this.setHostOnline(false);
       } else if (this.isOpen && this.hostOnline && outer.t === 'e2ee') {

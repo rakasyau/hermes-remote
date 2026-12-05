@@ -80,6 +80,25 @@ test('host presence changes close virtual RPC and reject outstanding work while 
   assert.match((await closed).message, /closed/);
 });
 
+test('a repeated host_online clears old virtual RPC and pending requests so the replacement host can open RPC', async (t) => {
+  const server = await startMockRelay(t);
+  const relay = await RelayClientConnection.connect({ relayUrl: server.relayUrl, hostId, token });
+  t.after(() => relay.close());
+  const socket = RpcSocket.fromTransport(await relay.openRpcTransport());
+  const pending = relay.httpRequest({ method: 'GET', path: '/hang' });
+
+  server.hostOnline(true);
+  await assert.rejects(pending, /Relay host reconnected/);
+  assert.equal(socket.isOpen, false);
+  assert.equal(relay.hostOnline, true);
+  assert.equal(relay.isOpen, true);
+
+  const replacement = RpcSocket.fromTransport(await relay.openRpcTransport());
+  assert.deepEqual(await replacement.request('runtime.describe'), { method: 'runtime.describe' });
+  assert.equal(server.connections(), 1);
+  replacement.close();
+});
+
 for (const rejectCode of [4401, 4404]) {
   test(`relay reports close code ${rejectCode} on a rejected hello`, async (t) => {
     const server = await startMockRelay(t, { rejectCode });

@@ -3,13 +3,13 @@ import {
   connectLocal,
   connectSmartRemote,
   DEFAULT_BRIDGE_PORT,
-  discoverHostById,
   directGatewayUrls,
   probeHost,
   uniqueUrls,
   type ProbeResult,
   type SmartConnection,
 } from './connect';
+import { createWifiHostDiscovery } from './reconnect';
 import { closeRelayClient, setSecureRandomBytesProvider } from './relayClient';
 import type { GatewayConfig, NetworkVia } from './types';
 
@@ -23,6 +23,7 @@ export { mergeGatewayEndpoints, normalizeBaseUrl, parseAttachJson, parsePairingL
 const INDEX_KEY = 'hermes-remote.gateways.v1';
 const tokenKey = (id: string) => `hermes-remote.token.${id}`;
 const activeRoutes = new Map<string, { activeUrl?: string; via: NetworkVia }>();
+const discoverWifiHost = createWifiHostDiscovery();
 
 export function getActiveGatewayRoute(id: string) {
   return activeRoutes.get(id);
@@ -54,7 +55,9 @@ export async function loadGateways(): Promise<GatewayConfig[]> {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as GatewayConfig[]).filter((g) => g && g.id && g.baseUrl) : [];
+    return Array.isArray(parsed)
+      ? (parsed as GatewayConfig[]).filter((g) => g?.id && typeof g.baseUrl === 'string' && (g.baseUrl || g.kind === 'remote'))
+      : [];
   } catch {
     return [];
   }
@@ -72,10 +75,6 @@ export async function setToken(id: string, token: string | null): Promise<void> 
 
 export async function getToken(id: string): Promise<string | null> {
   return store.get(tokenKey(id));
-}
-
-async function localIpAddress(): Promise<string | null> {
-  try { return await (await import('expo-network')).getIpAddressAsync(); } catch { return null; }
 }
 
 function bridgePortOf(urls: string[]): number {
@@ -100,9 +99,8 @@ export async function probeGateway(config: GatewayConfig): Promise<ProbeResult> 
   if (direct.state !== 'offline' || config.kind !== 'remote' || !config.hostId) {
     return direct;
   }
-  const localIp = await localIpAddress();
   const port = bridgePortOf(directGatewayUrls(config));
-  const found = await discoverHostById(config.hostId, localIp, port);
+  const found = await discoverWifiHost(config.hostId, port);
   if (!found) return direct;
   const refreshed = await probeHost(
     {
@@ -133,9 +131,8 @@ export async function connectGateway(
     return await connectSmartRemote(config, token, undefined, signal);
   } catch (primaryErr) {
     if (!config.hostId || signal?.aborted) throw primaryErr;
-    const localIp = await localIpAddress();
     const port = bridgePortOf(directGatewayUrls(config));
-    const found = await discoverHostById(config.hostId, localIp, port, undefined, signal);
+    const found = await discoverWifiHost(config.hostId, port, signal);
     if (!found) throw primaryErr;
     const urls = uniqueUrls([found.origin, config.baseUrl, ...(config.urls || [])]);
     return connectSmartRemote({ ...config, baseUrl: found.origin, urls }, token, undefined, signal);

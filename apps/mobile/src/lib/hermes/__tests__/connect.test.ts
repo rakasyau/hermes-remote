@@ -73,6 +73,44 @@ test('endpoint synchronization prunes stale LAN addresses and preserves the acti
   assert.ok(mergeGatewayEndpoints(saved, current).urls?.includes(lan));
 });
 
+test('endpoint sync normalizes an advertised relay and distinguishes a clear from an older bridge', async (t) => {
+  let endpoints: { relayUrl?: string | null; urls?: string[] } = { relayUrl: ' wss://relay.example/relay/client ', urls: [lan] };
+  t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    if (input.endsWith('/api/auth/endpoints')) {
+      assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${token}`);
+      return Response.json({ hostId, ...endpoints });
+    }
+    return Response.json({ service: 'hermes-remote-bridge', hostId, relayUrl: null });
+  });
+  const direct = { ...config, urls: [] };
+  const sync = async () => (await probeHost(direct, token, 1000)).endpointDetails;
+  const added = await sync();
+  assert.deepEqual(added, { syncedHostId: hostId, syncedRelayUrl: 'https://relay.example', syncedUrls: [lan] });
+  const saved = mergeGatewayEndpoints(direct, lan, added?.syncedUrls, added?.syncedRelayUrl);
+  assert.equal(saved.relayUrl, 'https://relay.example');
+
+  endpoints = { urls: [lan] };
+  const legacy = await sync();
+  assert.equal(legacy?.syncedRelayUrl, undefined);
+  assert.equal(mergeGatewayEndpoints(saved, lan, legacy?.syncedUrls, legacy?.syncedRelayUrl).relayUrl, saved.relayUrl);
+
+  endpoints = { relayUrl: 'not a URL', urls: [lan] };
+  const invalid = await sync();
+  assert.equal(invalid?.syncedRelayUrl, undefined);
+  assert.deepEqual(invalid?.syncedUrls, [lan]);
+
+  endpoints = { relayUrl: null };
+  const cleared = await sync();
+  assert.equal(cleared?.syncedRelayUrl, null);
+  const directOnly = mergeGatewayEndpoints(saved, lan, cleared?.syncedUrls, cleared?.syncedRelayUrl);
+  assert.equal(Object.hasOwn(directOnly, 'relayUrl'), false);
+  assert.equal(directOnly.baseUrl, lan);
+  const relayOnly = { ...saved, baseUrl: saved.relayUrl!, urls: [] };
+  assert.deepEqual(mergeGatewayEndpoints(relayOnly, undefined, undefined, cleared?.syncedRelayUrl), {
+    ...direct, baseUrl: '', urls: [],
+  });
+});
+
 function hangUntilAbort(signal?: AbortSignal | null): Promise<Response> {
   return new Promise((_, reject) => {
     if (signal?.aborted) reject(signal.reason);
@@ -177,6 +215,55 @@ test('the total route budget aborts a network request that never settles', async
   assert.equal(signal?.aborted, true);
 });
 
+test('authentication failures take precedence over a refused loopback URL', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    if (input.startsWith('http://127.0.0.1:')) throw new Error('ECONNREFUSED');
+    if (input.endsWith('/health')) return Response.json({ service: 'hermes-remote-bridge', hostId });
+    return new Response('Unauthorized', { status: 401 });
+  });
+  await assert.rejects(connectSmartRemote({ ...config, baseUrl: 'http://127.0.0.1:8765' }, token, 800), /ws-ticket ditolak \(401\)/);
+});
+
+test('direct health has its own timeout and leaves room for cold ticket minting and WebSocket upgrade', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  const route = { ...config, baseUrl: tailnet, urls: [] };
+  let healthy = false;
+  const ticketStarted = Promise.withResolvers<void>();
+  const upgradeStarted = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    if (input.endsWith('/health')) {
+      if (!healthy) return hangUntilAbort(init?.signal);
+      return Response.json({ service: 'hermes-remote-bridge', hostId });
+    }
+    if (input.endsWith('/api/auth/endpoints')) return Response.json({ urls: [tailnet] });
+    ticketStarted.resolve();
+    return new Promise<Response>((resolve) => setTimeout(() => resolve(Response.json({ ticket: 'cold' })), 12_000));
+  });
+  t.mock.method(globalThis, 'WebSocket', function () {
+    const socket = { readyState: 0, onopen: undefined as (() => void) | undefined, close() { this.readyState = 3; } };
+    setTimeout(() => {
+      socket.readyState = 1;
+      socket.onopen?.();
+    }, 1000);
+    upgradeStarted.resolve();
+    return socket;
+  });
+  const healthCheck = assert.rejects(connectSmartRemote(route, token), /timed out after 4500 ms/);
+  t.mock.timers.tick(4500);
+  await healthCheck;
+
+  healthy = true;
+  const pending = connectSmartRemote(route, token);
+  await ticketStarted.promise;
+  t.mock.timers.tick(12_000);
+  await upgradeStarted.promise;
+  t.mock.timers.tick(1000);
+  const { socket, endpointSync } = await pending;
+  assert.equal(socket.isOpen, true);
+  assert.deepEqual(await endpointSync, [tailnet]);
+  socket.close();
+});
+
 test('RPC reuses an E2EE relay tunnel opened for file requests', async (t) => {
   const server = await startMockRelay(t);
   const routes = { ...config, baseUrl: server.relayUrl, urls: [], relayUrl: server.relayUrl };
@@ -194,5 +281,36 @@ test('testPairingConnection closes its probe socket and relay tunnel cleanly', a
   const probe = { ...config, id: 'probe', baseUrl: server.relayUrl, urls: [], relayUrl: server.relayUrl };
   const verified = await testPairingConnection(probe, token, 1000);
   assert.equal(verified.activeUrl, server.relayUrl);
+  assert.deepEqual(verified.syncedUrls, [lan]);
   assert.equal(getActiveRelayClient('probe'), undefined);
+});
+
+test('direct manual pairing learns the relay address and Host ID from health when endpoints are unavailable', async (t) => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  t.after(() => {
+    for (const peer of server.clients) peer.terminate();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  server.on('connection', (peer) => {
+    peer.on('message', (data) => {
+      const frame = JSON.parse(String(data));
+      assert.equal(frame.method, 'runtime.describe');
+      peer.send(JSON.stringify({ id: frame.id, result: {} }));
+    });
+  });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/health')) {
+      return Response.json({ service: 'hermes-remote-bridge', hostId, relayUrl: 'wss://relay.example/relay/client' });
+    }
+    if (url.endsWith('/api/auth/ws-ticket')) return Response.json({ ticket: 'manual' });
+    return new Response(null, { status: 404 });
+  });
+  const verified = await testPairingConnection({ ...config, baseUrl, urls: [], hostId: undefined }, token, 1000, true);
+  assert.equal(verified.activeUrl, baseUrl);
+  assert.equal(verified.syncedHostId, hostId);
+  assert.equal(verified.syncedRelayUrl, 'https://relay.example');
 });

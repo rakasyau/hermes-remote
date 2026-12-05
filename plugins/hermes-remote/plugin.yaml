@@ -1,5 +1,5 @@
 name: hermes-remote
-version: 1.3.0
+version: 1.4.0
 description: "Pair your phone with Hermes Desktop in one step: bundled host bridge, QR / pairing code, OS auto-start, and multi-network failover."
 author: rakasyau
 manifest_version: 2

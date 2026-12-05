@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Card } from '../components/ui';
-import { testPairingConnection, uniqueUrls } from '../lib/hermes/connect';
+import { mergeGatewayEndpoints, testPairingConnection, uniqueUrls } from '../lib/hermes/connect';
 import { useGateways } from '../lib/hermes/context';
 import { normalizeRelayUrl } from '../lib/hermes/relayClient';
 import type { AuthMode, GatewayConfig } from '../lib/hermes/types';
@@ -35,9 +35,12 @@ export default function PairScreen() {
       const urls = uniqueUrls([...multi, params.url ? String(params.url) : undefined]);
       const relayUrl = params.relay ? normalizeRelayUrl(String(params.relay)) : undefined;
       if (urls.length === 0 && !relayUrl) throw new Error(tx('URL pairing tidak ditemukan', 'Pairing URL not found'));
-      const token = String(params.token || '');
+      const token = String(params.token || '').trim();
       const auth: AuthMode = params.auth === 'session' || params.auth === 'none' ? params.auth : token ? 'bearer' : 'none';
-      const hostId = params.hostId ? String(params.hostId) : undefined;
+      const hostId = String(params.hostId || '').trim() || undefined;
+      if (urls.length === 0 && (!hostId || !token)) {
+        throw new Error(tx('Relay E2EE memerlukan Host ID dan token pairing.', 'E2EE Relay requires a Host ID and pairing token.'));
+      }
       const primaryUrl = urls[0] || relayUrl!;
       return { url: primaryUrl, urls, relayUrl, token, auth, hostId, name: String(params.name || '') || primaryUrl };
     } catch (e) {
@@ -50,31 +53,25 @@ export default function PairScreen() {
     setBusy(true);
     setError(null);
     try {
-      const probeConfig: GatewayConfig = {
-        id: 'probe',
+      const config: GatewayConfig = {
+        id: `gw-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
         name: parsed.name,
         kind: 'remote',
         baseUrl: parsed.url,
         urls: parsed.urls,
         hostId: parsed.hostId,
-        relayUrl: parsed.relayUrl,
+        ...(parsed.relayUrl ? { relayUrl: parsed.relayUrl } : {}),
         authMode: parsed.auth,
       };
-      const { activeUrl, syncedUrls } = await testPairingConnection(probeConfig, parsed.token || null);
-
-      const id = await addGateway(
-        {
-          id: `gw-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-          name: parsed.name,
-          kind: 'remote',
-          baseUrl: activeUrl,
-          urls: syncedUrls?.length ? syncedUrls : parsed.urls,
-          hostId: parsed.hostId,
-          relayUrl: parsed.relayUrl,
-          authMode: parsed.auth,
-        },
-        parsed.token,
+      const verified = await testPairingConnection(config, parsed.token || null);
+      const paired = mergeGatewayEndpoints(
+        { ...config, hostId: verified.syncedHostId ?? config.hostId },
+        verified.via === 'relay' ? undefined : verified.activeUrl,
+        verified.syncedUrls,
+        verified.syncedRelayUrl,
       );
+      if (verified.syncedRelayUrl === null) paired.relayUrl = undefined;
+      const id = await addGateway(paired, parsed.token);
       await connect(id);
       selectGateway(id);
       router.replace('/workspace');

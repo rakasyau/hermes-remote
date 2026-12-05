@@ -159,6 +159,7 @@ test('replaces the host, updates the client hash and preserves existing clients'
   const replacement = await hostHello(relay, { clientAuthHash: sha256(rotatedToken) });
   assert.deepEqual(await replacement.next(), { t: 'host_ready', hostId, clientCount: 1 });
   assert.deepEqual(await original.closed(), [4000, 'Replaced by newer host connection']);
+  assert.deepEqual(await client.next(), { t: 'host_offline', hostId });
   assert.deepEqual(await client.next(), { t: 'host_online', hostId });
   await client.ping();
   const oldToken = await clientHello(relay);

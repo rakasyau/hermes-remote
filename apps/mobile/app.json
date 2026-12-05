@@ -2,7 +2,7 @@
   "expo": {
     "name": "Hermes Remote",
     "slug": "hermes-remote",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -50,7 +50,7 @@
     },
     "android": {
       "package": "dev.hermes.remote",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "backgroundColor": "#0D1015",
         "foregroundImage": "./assets/android-icon-foreground.png",

@@ -78,21 +78,60 @@ with patch.object(plugin_mod.tools, 'remote_pair_relay', return_value=tools._ok(
     check('slash relay status is English', 'Relay' in slash_result and 'off' in slash_result and not indonesian_re.search(slash_result))
 
 with tempfile.TemporaryDirectory(prefix='hermes-relay-selftest-') as home, \
-     patch.dict(os.environ, {'HERMES_HOME': home, 'HERMES_RELAY_URL': 'https://default.example.com'}), \
-     patch.object(tools, '_http_json', return_value=None):
+     patch.dict(os.environ, {'HERMES_HOME': home}), \
+     patch.object(tools, 'DEFAULT_RELAY_URL', 'https://built-in.example.com'), \
+     patch.object(tools, '_http_json', return_value=None) as http_json:
+    os.environ.pop('HERMES_RELAY_URL', None)
+    os.environ.pop('HERMES_DEFAULT_RELAY_URL', None)
+    state = {'hostId': 'selftest-host', 'token': 'selftest-bridge-token', 'pairSecret': 'ABCDEFGH'}
+    with open(os.path.join(home, 'remote-bridge.json'), 'w', encoding='utf-8') as fh:
+        json.dump(state, fh)
+
+    stopped = json.loads(tools.remote_pair_status({}))
+    check('stopped bridge status uses built-in relay', stopped.get('bridgeRunning') is False and stopped.get('relayUrl') == tools.DEFAULT_RELAY_URL)
+    check('local pair link uses built-in relay', parse_qs(urlsplit(tools.local_pair_link({})).query).get('relay') == [tools.DEFAULT_RELAY_URL])
+
+    default_relay = 'https://default.example.com'
+    os.environ['HERMES_DEFAULT_RELAY_URL'] = ' ' + default_relay + ' '
+    check('environment default relay overrides built-in', json.loads(tools.remote_pair_status({})).get('relayUrl') == default_relay)
+    with patch.object(tools, 'RELAY_URL', 'https://plugin.example.com'):
+        check('plugin relay overrides environment default', json.loads(tools.remote_pair_status({})).get('relayUrl') == tools.RELAY_URL)
+        os.environ['HERMES_RELAY_URL'] = 'https://environment.example.com'
+        check('explicit environment relay overrides plugin', json.loads(tools.remote_pair_status({})).get('relayUrl') == os.environ['HERMES_RELAY_URL'])
+
     configured = json.loads(tools.remote_pair_relay({'value': 'WSS://Relay.Example.com/'}))
     check('relay URL normalizes and saves', configured.get('success') and configured.get('relayUrl') == 'wss://relay.example.com')
     status = json.loads(tools.remote_pair_relay({}))
     check('relay status reads saved URL', status.get('relayUrl') == 'wss://relay.example.com' and status.get('relayConnected') is False)
     check('relay status hides host secret', 'relayHostSecret' not in status)
-    pair_url = tools.local_pair_link({'relayUrl': configured.get('relayUrl')})
+    pair_url = tools.local_pair_link({})
     query = parse_qs(urlsplit(pair_url).query)
     check('local pair fallback includes relay URL', query.get('relay') == ['wss://relay.example.com'])
     check('local pair fallback hides host secret', 'relayHostSecret' not in query)
+
+    def bridge_response(route, **kwargs):
+        if route == '/health':
+            return {'service': 'hermes-remote-bridge', 'relayUrl': 'wss://relay.example.com', 'relayConnected': True}
+        if route == '/api/auth/endpoints':
+            return {'urls': ['http://192.168.1.5:8765'], 'relayUrl': 'wss://synced.example.com'}
+        return None
+
+    http_json.side_effect = bridge_response
+    running = json.loads(tools.remote_pair_status({}))
+    check('running bridge reports the same configured relay', running.get('bridgeRunning') is True
+          and running.get('relayUrl') == status.get('relayUrl'))
+    paired = json.loads(tools.remote_pair_info({'autoStart': False}))
+    check('pair info syncs relay over authenticated endpoints', paired.get('relayUrl') == 'wss://synced.example.com'
+          and http_json.call_args.args == ('/api/auth/endpoints',) and http_json.call_args.kwargs == {'token': state['token']})
+    check('local pair link uses synced relay', parse_qs(urlsplit(tools.local_pair_link(paired)).query).get('relay') == ['wss://synced.example.com'])
+    http_json.side_effect = None
+
     rejected = json.loads(tools.remote_pair_relay({'value': 'ftp://relay.example.com'}))
     check('relay rejects unsupported URL', rejected.get('success') is False)
     disabled = json.loads(tools.remote_pair_relay({'value': 'off'}))
     check('relay off clears saved URL and suppresses environment URL', disabled.get('success') and json.loads(tools.remote_pair_relay({})).get('relayUrl') == '')
+    check('stopped bridge and local pair link respect relay off', json.loads(tools.remote_pair_status({})).get('relayUrl') == ''
+          and 'relay' not in parse_qs(urlsplit(tools.local_pair_link({})).query))
 
 print('SELFTEST_OK' if not failures else 'SELFTEST_FAIL ' + ', '.join(failures))
 sys.exit(1 if failures else 0)

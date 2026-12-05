@@ -26,6 +26,7 @@ import {
   encodeDirectPairCode,
   formatCode,
 } from '../src/lib/hermes/pairing.ts';
+import { DEFAULT_RELAY_URL } from '../src/lib/hermes/relayClient.ts';
 import { resolveHermesBin } from './hermes-bin.mts';
 
 type TicketWaiter = {
@@ -603,7 +604,8 @@ export function loadOrCreateBridgeState(options?: {
   if (options?.publicUrl) publicUrl = normalizeBaseUrl(options.publicUrl);
 
   const relayDisabled = options?.clearRelayUrl || (!options?.relayUrl && parsed.relayDisabled === true);
-  const relaySetting = options?.relayUrl || parsed.relayUrl || process.env.HERMES_RELAY_URL?.trim();
+  const relaySetting = options?.relayUrl || parsed.relayUrl || process.env.HERMES_RELAY_URL?.trim()
+    || process.env.HERMES_DEFAULT_RELAY_URL?.trim() || DEFAULT_RELAY_URL;
   const relayUrl = !relayDisabled && relaySetting ? normalizeRelayUrl(relaySetting) : undefined;
   const previousSecret = typeof parsed.relayHostSecret === 'string' && /^[a-f0-9]{64}$/i.test(parsed.relayHostSecret)
     ? parsed.relayHostSecret : undefined;
@@ -650,9 +652,12 @@ export function loadOrCreateBridgeState(options?: {
   };
 }
 
-let tailscaleCache: { at: number; port: number; dnsName?: string; httpsUrl?: string } | null = null;
+type TailscaleInfo = { dnsName?: string; httpsUrl?: string };
+const TAILSCALE_RETRY_MS = 5_000;
+let tailscaleCache: (TailscaleInfo & { at: number; port: number }) | undefined;
+let tailscaleProbe: Promise<void> | undefined;
 
-function resolveTailscaleBin(): string | null {
+function resolveTailscaleBin(): string {
   if (process.platform === 'win32') {
     const winDefault = 'C:\\Program Files\\Tailscale\\tailscale.exe';
     if (fs.existsSync(winDefault)) return winDefault;
@@ -660,56 +665,54 @@ function resolveTailscaleBin(): string | null {
   return 'tailscale';
 }
 
-function queryTailscaleInfo(port: number): { dnsName?: string; httpsUrl?: string } {
-  if (tailscaleCache && tailscaleCache.port === port &&
-      Date.now() - tailscaleCache.at < (tailscaleCache.dnsName || tailscaleCache.httpsUrl ? 60_000 : 5_000)) {
-    return { dnsName: tailscaleCache.dnsName, httpsUrl: tailscaleCache.httpsUrl };
-  }
+async function probeTailscaleInfo(port: number): Promise<void> {
   const bin = resolveTailscaleBin();
-  if (!bin) return {};
+  const run = (args: string[], timeout: number) => new Promise<string>((resolve, reject) => {
+    execFile(bin, args, { encoding: 'utf8', timeout, windowsHide: true }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(stdout);
+    });
+  });
 
   let dnsName: string | undefined;
   let httpsUrl: string | undefined;
   try {
-    const raw = execFileSync(bin, ['status', '--json'], { encoding: 'utf8', timeout: 2500, stdio: ['ignore', 'pipe', 'ignore'] });
+    const raw = await run(['status', '--json'], 2500);
     const status = JSON.parse(raw);
-    const dns = String(status?.Self?.DNSName || '').replace(/\.$/, '');
-    if (dns) dnsName = dns;
+    if (!status?.BackendState || status.BackendState === 'Running') {
+      dnsName = String(status?.Self?.DNSName || '').replace(/\.$/, '') || undefined;
+    }
   } catch {
     // tailscale not installed or stopped
   }
 
   if (dnsName) {
-    try {
-      const funnelRaw = execFileSync(bin, ['funnel', 'status', '--json'], {
-        encoding: 'utf8',
-        timeout: 2000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-      if (funnelRaw.includes(`:${port}`)) {
-        httpsUrl = `https://${dnsName}`;
-      }
-    } catch {
-      // ignore funnel probe failure
-    }
-    if (!httpsUrl) {
+    for (const command of ['funnel', 'serve']) {
       try {
-        const serveRaw = execFileSync(bin, ['serve', 'status', '--json'], {
-          encoding: 'utf8',
-          timeout: 2000,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
-        if (serveRaw.includes(`:${port}`)) {
+        const raw = await run([command, 'status', '--json'], 2000);
+        if (raw.includes(`:${port}`)) {
           httpsUrl = `https://${dnsName}`;
+          break;
         }
       } catch {
-        // ignore serve probe failure
+        // Older Tailscale versions may not support both commands.
       }
     }
   }
 
   tailscaleCache = { at: Date.now(), port, dnsName, httpsUrl };
-  return { dnsName, httpsUrl };
+}
+
+function refreshTailscaleInfo(port: number): Promise<void> | undefined {
+  if (tailscaleCache?.port === port &&
+      Date.now() - tailscaleCache.at < (tailscaleCache.dnsName ? 60_000 : TAILSCALE_RETRY_MS)) return;
+  tailscaleProbe ??= probeTailscaleInfo(port).finally(() => { tailscaleProbe = undefined; });
+  return tailscaleProbe;
+}
+
+function queryTailscaleInfo(port: number): TailscaleInfo {
+  void refreshTailscaleInfo(port);
+  return tailscaleCache?.port === port ? tailscaleCache : {};
 }
 
 export function collectHostEndpoints(
@@ -1057,9 +1060,13 @@ class RelayHostClient {
           upstream?.terminate();
         }
       }
-      if (input.op === 'frame' && typeof input.data === 'string' &&
-          connection.rpc?.upstream?.readyState === WebSocket.OPEN) {
-        connection.rpc.upstream.send(input.data);
+      if (input.op === 'frame') {
+        const upstream = connection.rpc?.upstream;
+        if (upstream?.readyState !== WebSocket.OPEN) {
+          this.send(id, connection, { ch: 'rpc', op: 'closed', code: 1006, reason: 'RPC session is not open' });
+        } else if (typeof input.data === 'string') {
+          upstream.send(input.data);
+        }
       }
     } else if (input.ch === 'http') {
       if ((typeof input.id !== 'string' && typeof input.id !== 'number') ||
@@ -1195,8 +1202,9 @@ export async function startBridge(options?: {
     }
   };
 
+  const loopbackOnly = host === '127.0.0.1' || host === 'localhost';
   const currentEndpoints = (boundPort: number) =>
-    host === '127.0.0.1' || host === 'localhost'
+    loopbackOnly
       ? [
           ...(state.publicUrl ? [{ label: 'Public Tunnel', url: state.publicUrl, rank: 0 }] : []),
           { label: 'Loopback', url: `http://${host}:${boundPort}`, ip: '127.0.0.1', rank: 1 },
@@ -1259,6 +1267,7 @@ export async function startBridge(options?: {
         hostId: state.hostId,
         name: os.hostname(),
         urls: uniqueUrls(endpoints.map((e) => e.url)),
+        relayUrl: state.relayUrl ?? null,
       });
     }
 
@@ -1660,6 +1669,9 @@ export async function startBridge(options?: {
   boundPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
   if (state.relayUrl) relay = new RelayHostClient(state, minter, handleBridgeHttpRequest);
   const endpoints = currentEndpoints(boundPort);
+  const tailscaleTimer = loopbackOnly ? undefined : setInterval(() => {
+    void refreshTailscaleInfo(boundPort);
+  }, TAILSCALE_RETRY_MS).unref();
   const nonLoopbackUrls = uniqueUrls(
     endpoints.filter((e) => !e.url.includes('127.0.0.1') || host === '127.0.0.1').map((e) => e.url),
   );
@@ -1676,6 +1688,7 @@ export async function startBridge(options?: {
     : [];
 
   const close = async () => {
+    clearInterval(tailscaleTimer);
     relay?.close();
     minter.close();
     for (const sock of [...activeSockets]) {
@@ -1693,7 +1706,7 @@ export async function startBridge(options?: {
     pairSecret: state.pairSecret,
     lanCode,
     directCode,
-    urls: endpoints.map(({ label, url, ip }) => ({ label, url, ip })),
+    get urls() { return currentEndpoints(boundPort).map(({ label, url, ip }) => ({ label, url, ip })); },
     pairLinks,
     relayUrl: state.relayUrl,
     get relayConnected() { return relay?.connected ?? false; },
@@ -2336,6 +2349,7 @@ if (isMain) {
     // Give background service a moment, then print pairing info
     await new Promise((r) => setTimeout(r, 2200));
     const state = loadOrCreateBridgeState();
+    await refreshTailscaleInfo(opts.port);
     const endpoints = [
       ...collectHostEndpoints(opts.port, state.publicUrl, true),
       { label: 'USB / adb reverse', url: `http://127.0.0.1:${opts.port}` },
@@ -2359,6 +2373,7 @@ if (isMain) {
       relayUrl: opts.relayUrl,
       clearRelayUrl: opts.clearRelayUrl,
     });
+    await refreshTailscaleInfo(opts.port);
     const endpoints = [
       ...collectHostEndpoints(opts.port, state.publicUrl, true),
       { label: 'USB / adb reverse', url: `http://127.0.0.1:${opts.port}` },
@@ -2376,16 +2391,15 @@ if (isMain) {
 
   try {
     const bridge = await startBridge(opts);
-    const state = loadOrCreateBridgeState({ explicitToken: opts.token });
-    await printPairingBanner({ port: bridge.port, state, endpoints: bridge.urls, running: true });
-    console.log('Press Ctrl+C to stop.\n');
-
     const shutdown = async () => {
       await bridge.close();
       process.exit(0);
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+    if (opts.host !== '127.0.0.1' && opts.host !== 'localhost') await refreshTailscaleInfo(bridge.port);
+    await printPairingBanner({ port: bridge.port, state: bridge, endpoints: bridge.urls, running: true });
+    console.log('Press Ctrl+C to stop.\n');
   } catch (err: any) {
     if (err?.code === 'EADDRINUSE') {
       try {
@@ -2398,6 +2412,7 @@ if (isMain) {
             publicUrl: opts.publicUrl,
             clearPublicUrl: opts.clearPublicUrl,
           });
+          await refreshTailscaleInfo(opts.port);
           const endpoints = [
             ...collectHostEndpoints(opts.port, state.publicUrl, true),
             { label: 'USB / adb reverse', url: `http://127.0.0.1:${opts.port}` },

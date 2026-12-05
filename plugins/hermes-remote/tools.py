@@ -44,6 +44,7 @@ def _resolve_default_project():
 
 PROJECT = _resolve_default_project()
 RELAY_URL = ''
+DEFAULT_RELAY_URL = 'https://hermes-remote-relay.rakasyauqiferdian.workers.dev'
 
 
 def configure(project=None, relay_url=None):
@@ -58,7 +59,7 @@ def configure(project=None, relay_url=None):
 def _bridge_env():
     env = dict(os.environ)
     env['HERMES_HOME'] = _hermes_home()
-    if RELAY_URL and not env.get('HERMES_RELAY_URL'):
+    if RELAY_URL and not env.get('HERMES_RELAY_URL', '').strip():
         env['HERMES_RELAY_URL'] = RELAY_URL
     return env
 
@@ -260,8 +261,9 @@ def _settled_health():
 
 
 def _relay_details(state, health):
-    configured = '' if state.get('relayDisabled') else (
-        state.get('relayUrl') or os.environ.get('HERMES_RELAY_URL') or RELAY_URL
+    configured = '' if state.get('relayDisabled') is True else (
+        state.get('relayUrl') or os.environ.get('HERMES_RELAY_URL', '').strip() or RELAY_URL
+        or os.environ.get('HERMES_DEFAULT_RELAY_URL', '').strip() or DEFAULT_RELAY_URL
     )
     return {
         'relayUrl': (health.get('relayUrl') if 'relayUrl' in health else configured) or '',
@@ -294,7 +296,7 @@ def _pair_details():
         'urls': urls,
         'hermesActive': bool(health.get('hermesActive', False)),
         'autostartInstalled': _autostart_installed(),
-        **_relay_details(state, health),
+        **_relay_details(state, {**health, **(endpoints or {})}),
     }
 
 
@@ -308,8 +310,9 @@ def local_pair_link(info):
         'urls': ','.join(urls), 'url': urls[0], 'token': state['token'],
         'name': socket.gethostname(), 'hostId': state['hostId'], 'auth': 'bearer',
     }
-    if info.get('relayUrl'):
-        params['relay'] = info['relayUrl']
+    relay_url = _relay_details(state, info)['relayUrl']
+    if relay_url:
+        params['relay'] = relay_url
     return 'hermesremote://pair?' + urlencode(params)
 
 
