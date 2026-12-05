@@ -10,9 +10,18 @@
 
 <p align="center">
   <a href="https://github.com/rakasyau/hermes-remote/releases/latest">Download Latest APK</a> ·
+  <a href="#showcase">Showcase</a> ·
   <a href="#quick-start-no-clone-or-build-needed">Quick Start</a> ·
   <a href="#ringkasan-bahasa-indonesia">Panduan Bahasa Indonesia</a>
 </p>
+
+---
+
+## Showcase
+
+![Hermes Remote — Host connection, tool execution details, and skill browser](docs/assets/showcase-1.png)
+
+![Hermes Remote — One-time pairing by code and live session status](docs/assets/showcase-2.png)
 
 ---
 
@@ -127,7 +136,9 @@ npm run plugin:uninstall
 
 ```text
 hermes-remote/
-├─ docs/assets/logo.{svg,png}        App brand mark & adaptive icon sources
+├─ docs/assets/
+│  ├─ logo.{svg,png}                 App brand mark & adaptive icon sources
+│  └─ showcase-{1,2}.png             README project showcase graphics
 ├─ apps/relay/                       Zero-knowledge `hermes-relay-v1` outbound WSS relay (Cloudflare DO + Node.js/Docker)
 │  ├─ cloudflare/                    Cloudflare Worker + SQLite Durable Object WebSocket hibernation runtime
 │  ├─ src/                           Shared relay room logic (`relay-core.mjs`) & Node.js server (`node-server.mjs`)
